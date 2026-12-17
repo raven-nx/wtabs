@@ -1,0 +1,581 @@
+/* WTabs — токены темы, UI-киты и общие классы. См. docs/05-ui-spec.md §5.3. */
+
+:root,
+[data-kit='flat'] {
+  color-scheme: light;
+
+  /* Цвета (кит flat, светлая тема) */
+  --wt-bg: #f6f7f9;
+  --wt-surface: #ffffff;
+  --wt-surface-2: #f0f2f5;
+  --wt-text: #1c2024;
+  --wt-muted: #6b7280;
+  --wt-border: #e2e5ea;
+  --wt-border-strong: #c9ced6;
+  --wt-accent: #2f6fed;
+  --wt-accent-soft: #e7efff;
+  --wt-accent-text: #ffffff;
+  --wt-hover: #eef1f5;
+  --wt-danger: #d64545;
+  --wt-danger-soft: #fdecec;
+  --wt-star: #e0a100;
+  --wt-read: #2e9e5b;
+  --wt-warn: #a86400;
+  --wt-warn-soft: #fff4e0;
+  --wt-backdrop: rgba(15, 20, 25, 0.38);
+  --wt-marquee-bg: rgba(47, 111, 237, 0.12);
+  --wt-marquee-border: #2f6fed;
+  --wt-on-color: #ffffff;
+  --wt-shadow-pop: 0 2px 8px rgba(15, 20, 25, 0.18);
+
+  /* Цвета групп WTabs */
+  --wt-group-grey: #8a919b;
+  --wt-group-blue: #2f6fed;
+  --wt-group-red: #d64545;
+  --wt-group-yellow: #d9a400;
+  --wt-group-green: #2e9e5b;
+  --wt-group-pink: #d9538f;
+  --wt-group-purple: #7c4dcc;
+  --wt-group-cyan: #1f9bb5;
+  --wt-group-orange: #e07a1f;
+
+  /* Форма и плотность */
+  --wt-radius: 4px;
+  --wt-radius-sm: 3px;
+  --wt-radius-lg: 6px;
+  --wt-row-h: 34px;
+  --wt-control-h: 28px;
+  --wt-font: system-ui, 'Segoe UI', Roboto, Arial, sans-serif;
+  --wt-mono: ui-monospace, Consolas, 'Courier New', monospace;
+  --wt-font-size: 13px;
+  --wt-font-size-sm: 12px;
+  --wt-font-size-xs: 11px;
+  --wt-font-size-lg: 15px;
+  --wt-font-size-xl: 18px;
+
+  /* Отступы и размеры */
+  --wt-sp-1: 2px;
+  --wt-sp-2: 4px;
+  --wt-sp-3: 6px;
+  --wt-sp-4: 8px;
+  --wt-sp-5: 12px;
+  --wt-sp-6: 16px;
+  --wt-sp-7: 24px;
+  --wt-topbar-h: 48px;
+  --wt-pane-head-h: 40px;
+  --wt-sidebar-w: 220px;
+  --wt-sidebar-collapsed-w: 56px;
+  --wt-drawer-w: 480px;
+  --wt-settings-w: 540px;
+  --wt-popup-w: 360px;
+  --wt-modal-w: 520px;
+  --wt-modal-w-sm: 420px;
+  --wt-icon: 16px;
+  --wt-favicon: 18px;
+  --wt-badge-h: 18px;
+  --wt-row-icon-w: 30px;
+  --wt-row-actions-w: 118px;
+  --wt-row-action: 22px;
+  --wt-group-chip: 10px;
+  --wt-palette-cols: 9;
+  --wt-marquee-size: 4px;
+  --wt-brand-size: 24px;
+  --wt-search-w: 280px;
+  --wt-toast-w: 360px;
+  --wt-popup-max-list: 8;
+  --wt-z-drawer: 40;
+  --wt-z-modal: 60;
+  --wt-z-toast: 80;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --wt-bg: #15181c;
+  --wt-surface: #1d2126;
+  --wt-surface-2: #242a31;
+  --wt-text: #e6e8eb;
+  --wt-muted: #9aa3ad;
+  --wt-border: #2e353d;
+  --wt-border-strong: #414a55;
+  --wt-accent: #6c9bff;
+  --wt-accent-soft: #22304d;
+  --wt-accent-text: #0d1117;
+  --wt-hover: #262d35;
+  --wt-danger: #f07171;
+  --wt-danger-soft: #3a2224;
+  --wt-star: #e8b83a;
+  --wt-read: #55c27f;
+  --wt-warn: #f0b45a;
+  --wt-warn-soft: #3a2f1c;
+  --wt-backdrop: rgba(0, 0, 0, 0.55);
+  --wt-marquee-bg: rgba(108, 155, 255, 0.16);
+  --wt-marquee-border: #6c9bff;
+}
+
+[data-kit='contrast'] {
+  --wt-radius: 2px;
+  --wt-radius-sm: 1px;
+  --wt-radius-lg: 2px;
+  --wt-row-h: 30px;
+  --wt-control-h: 26px;
+  --wt-font-size: 12px;
+  --wt-font-size-lg: 14px;
+  --wt-sp-4: 6px;
+  --wt-border: #b9c0ca;
+  --wt-border-strong: #7d8794;
+  --wt-accent: #0b57d0;
+  --wt-accent-soft: #dbe7ff;
+  --wt-bg: #eef0f3;
+  --wt-surface-2: #e4e8ed;
+  --wt-muted: #4a525c;
+  --wt-backdrop: rgba(10, 14, 20, 0.5);
+}
+
+[data-theme='dark'][data-kit='contrast'] {
+  --wt-border: #566170;
+  --wt-border-strong: #8b97a6;
+  --wt-accent: #8fb4ff;
+  --wt-accent-soft: #1f3157;
+  --wt-bg: #101317;
+  --wt-surface-2: #262d35;
+  --wt-muted: #b3bcc6;
+}
+
+/* ---------- База ---------- */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--wt-bg);
+  color: var(--wt-text);
+  font-family: var(--wt-font);
+  font-size: var(--wt-font-size);
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+#app {
+  height: 100%;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--wt-accent);
+  outline-offset: 1px;
+}
+
+::selection {
+  background: var(--wt-accent-soft);
+}
+
+/* Тонкие полосы прокрутки */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--wt-border-strong) transparent;
+}
+
+/* ---------- Общие классы (только через токены) ---------- */
+
+.wt-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--wt-sp-3);
+  height: var(--wt-control-h);
+  padding: 0 var(--wt-sp-5);
+  border: 1px solid var(--wt-border-strong);
+  border-radius: var(--wt-radius);
+  background: var(--wt-surface);
+  color: var(--wt-text);
+  font-size: var(--wt-font-size);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.wt-btn:hover:not(:disabled) {
+  background: var(--wt-hover);
+}
+
+.wt-btn:active:not(:disabled) {
+  background: var(--wt-surface-2);
+}
+
+.wt-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.wt-btn-primary {
+  background: var(--wt-accent);
+  border-color: var(--wt-accent);
+  color: var(--wt-accent-text);
+}
+
+.wt-btn-primary:hover:not(:disabled) {
+  background: var(--wt-accent);
+  filter: brightness(1.07);
+}
+
+.wt-btn-primary:active:not(:disabled) {
+  background: var(--wt-accent);
+  filter: brightness(0.95);
+}
+
+.wt-btn-danger {
+  background: var(--wt-danger);
+  border-color: var(--wt-danger);
+  color: #ffffff;
+}
+
+.wt-btn-danger:hover:not(:disabled),
+.wt-btn-danger:active:not(:disabled) {
+  background: var(--wt-danger);
+  filter: brightness(1.06);
+}
+
+.wt-btn-danger-outline {
+  color: var(--wt-danger);
+  border-color: var(--wt-danger);
+  background: transparent;
+}
+
+.wt-btn-danger-outline:hover:not(:disabled) {
+  background: var(--wt-danger-soft);
+}
+
+.wt-btn-ghost {
+  background: transparent;
+  border-color: transparent;
+}
+
+.wt-btn-sm {
+  height: calc(var(--wt-control-h) - 4px);
+  padding: 0 var(--wt-sp-4);
+  font-size: var(--wt-font-size-sm);
+}
+
+.wt-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--wt-control-h);
+  height: var(--wt-control-h);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--wt-radius);
+  background: transparent;
+  color: var(--wt-muted);
+  font-size: var(--wt-font-size-lg);
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+}
+
+.wt-icon-btn:hover:not(:disabled) {
+  background: var(--wt-hover);
+  color: var(--wt-text);
+}
+
+.wt-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.wt-icon-btn.is-active {
+  color: var(--wt-accent);
+}
+
+.wt-input,
+.wt-select {
+  height: var(--wt-control-h);
+  padding: 0 var(--wt-sp-4);
+  border: 1px solid var(--wt-border-strong);
+  border-radius: var(--wt-radius);
+  background: var(--wt-surface);
+  color: var(--wt-text);
+  min-width: 0;
+}
+
+.wt-input:focus,
+.wt-select:focus {
+  outline: none;
+  border-color: var(--wt-accent);
+  box-shadow: 0 0 0 2px var(--wt-accent-soft);
+}
+
+.wt-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--wt-badge-h);
+  height: var(--wt-badge-h);
+  padding: 0 var(--wt-sp-2);
+  border-radius: calc(var(--wt-badge-h) / 2);
+  background: var(--wt-accent);
+  color: var(--wt-accent-text);
+  font-size: var(--wt-font-size-xs);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.wt-badge-muted {
+  background: var(--wt-surface-2);
+  color: var(--wt-muted);
+}
+
+.wt-icon-wrap {
+  position: relative;
+}
+
+.wt-icon-badge {
+  position: absolute;
+  top: calc(-1 * var(--wt-sp-2));
+  right: calc(-1 * var(--wt-sp-2));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--wt-badge-h);
+  height: var(--wt-badge-h);
+  padding: 0 var(--wt-sp-1);
+  border-radius: var(--wt-sp-6);
+  background: var(--wt-danger);
+  color: var(--wt-on-color);
+  font-size: var(--wt-font-size-xs);
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.wt-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--wt-z-drawer);
+  background: var(--wt-backdrop);
+}
+
+.wt-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: calc(var(--wt-z-drawer) + 1);
+  display: flex;
+  flex-direction: column;
+  width: min(var(--wt-drawer-w), 100vw);
+  background: var(--wt-surface);
+  border-left: 1px solid var(--wt-border-strong);
+}
+
+.wt-drawer-head {
+  display: flex;
+  align-items: center;
+  gap: var(--wt-sp-4);
+  padding: var(--wt-sp-5);
+  border-bottom: 1px solid var(--wt-border);
+  flex: none;
+}
+
+.wt-drawer-title {
+  display: flex;
+  align-items: center;
+  gap: var(--wt-sp-4);
+  margin: 0;
+  flex: 1 1 auto;
+  font-size: var(--wt-font-size-lg);
+  font-weight: 600;
+}
+
+.wt-drawer-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--wt-sp-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--wt-sp-5);
+  background: var(--wt-bg);
+}
+
+.wt-muted {
+  color: var(--wt-muted);
+}
+
+.wt-spacer {
+  flex: 1 1 auto;
+}
+
+.wt-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--wt-sp-3);
+  cursor: pointer;
+  user-select: none;
+}
+
+.wt-check input {
+  accent-color: var(--wt-accent);
+  margin: 0;
+}
+
+.wt-seg {
+  display: inline-flex;
+  border: 1px solid var(--wt-border-strong);
+  border-radius: var(--wt-radius);
+  overflow: hidden;
+  background: var(--wt-surface);
+}
+
+.wt-seg button {
+  height: calc(var(--wt-control-h) - 2px);
+  padding: 0 var(--wt-sp-4);
+  border: 0;
+  background: transparent;
+  color: var(--wt-muted);
+  font-size: var(--wt-font-size-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wt-seg button + button {
+  border-left: 1px solid var(--wt-border);
+}
+
+.wt-seg button:hover {
+  background: var(--wt-hover);
+  color: var(--wt-text);
+}
+
+.wt-seg button.is-active {
+  background: var(--wt-accent-soft);
+  color: var(--wt-accent);
+  font-weight: 600;
+}
+
+/* Модальные окна и панели */
+
+.wt-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--wt-z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--wt-sp-6);
+  background: var(--wt-backdrop);
+}
+
+.wt-modal {
+  width: 100%;
+  max-width: var(--wt-modal-w);
+  max-height: calc(100vh - 2 * var(--wt-sp-7));
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--wt-border-strong);
+  border-radius: var(--wt-radius-lg);
+  background: var(--wt-surface);
+  color: var(--wt-text);
+}
+
+.wt-modal-sm {
+  max-width: var(--wt-modal-w-sm);
+}
+
+.wt-modal-head {
+  display: flex;
+  align-items: center;
+  gap: var(--wt-sp-4);
+  padding: var(--wt-sp-5) var(--wt-sp-6);
+  border-bottom: 1px solid var(--wt-border);
+}
+
+.wt-modal-title {
+  margin: 0;
+  font-size: var(--wt-font-size-lg);
+  font-weight: 600;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+
+.wt-modal-body {
+  padding: var(--wt-sp-5) var(--wt-sp-6);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--wt-sp-4);
+}
+
+.wt-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--wt-sp-4);
+  padding: var(--wt-sp-5) var(--wt-sp-6);
+  border-top: 1px solid var(--wt-border);
+}
+
+.wt-note {
+  padding: var(--wt-sp-4) var(--wt-sp-5);
+  border-radius: var(--wt-radius);
+  background: var(--wt-surface-2);
+  color: var(--wt-muted);
+  font-size: var(--wt-font-size-sm);
+}
+
+.wt-note-warn {
+  background: var(--wt-warn-soft);
+  color: var(--wt-warn);
+}
+
+.wt-note-danger {
+  background: var(--wt-danger-soft);
+  color: var(--wt-danger);
+}
+
+.wt-list-plain {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wt-kv {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--wt-sp-2) var(--wt-sp-5);
+  margin: 0;
+  font-size: var(--wt-font-size-sm);
+}
+
+.wt-kv dt {
+  color: var(--wt-muted);
+}
+
+.wt-kv dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Виджет: выпадающий список внутри контекста */
+.wt-details summary {
+  cursor: pointer;
+  user-select: none;
+}

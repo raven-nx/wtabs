@@ -1,0 +1,165 @@
+import { browser } from 'wxt/browser';
+import type {
+  FieldDef,
+  LocalSettings,
+  RuntimeState,
+  Session,
+  TabGroup,
+  TabRecord,
+  Tombstone,
+  TrashBatch,
+} from '../core/types';
+import { DEFAULT_SETTINGS, SESSION_SWITCH_MODES } from '../shared/defaults';
+import { getDb } from './db';
+
+// --- Доменные репозитории (IndexedDB) ---
+
+export async function getAllSessions(): Promise<Session[]> {
+  return (await getDb()).getAll('sessions');
+}
+
+export async function getSession(id: string): Promise<Session | undefined> {
+  return (await getDb()).get('sessions', id);
+}
+
+export async function putSession(session: Session): Promise<void> {
+  await (await getDb()).put('sessions', session);
+}
+
+export async function getGroupsBySession(sessionId: string): Promise<TabGroup[]> {
+  return (await getDb()).getAllFromIndex('groups', 'bySession', sessionId);
+}
+
+export async function getAllGroups(): Promise<TabGroup[]> {
+  return (await getDb()).getAll('groups');
+}
+
+export async function putGroup(group: TabGroup): Promise<void> {
+  await (await getDb()).put('groups', group);
+}
+
+export async function getTabsBySession(sessionId: string): Promise<TabRecord[]> {
+  return (await getDb()).getAllFromIndex('tabs', 'bySession', sessionId);
+}
+
+export async function getAllTabs(): Promise<TabRecord[]> {
+  return (await getDb()).getAll('tabs');
+}
+
+export async function getTab(id: string): Promise<TabRecord | undefined> {
+  return (await getDb()).get('tabs', id);
+}
+
+export async function putTab(tab: TabRecord): Promise<void> {
+  await (await getDb()).put('tabs', tab);
+}
+
+export async function putTabs(tabs: readonly TabRecord[]): Promise<void> {
+  if (tabs.length === 0) return;
+  const db = await getDb();
+  const tx = db.transaction('tabs', 'readwrite');
+  for (const tab of tabs) void tx.store.put(tab);
+  await tx.done;
+}
+
+export async function getAllFields(): Promise<FieldDef[]> {
+  return (await getDb()).getAll('fields');
+}
+
+export async function putField(field: FieldDef): Promise<void> {
+  await (await getDb()).put('fields', field);
+}
+
+export async function getAllTrash(): Promise<TrashBatch[]> {
+  return (await getDb()).getAll('trash');
+}
+
+export async function putTrashBatch(batch: TrashBatch): Promise<void> {
+  await (await getDb()).put('trash', batch);
+}
+
+export async function deleteTrashBatch(id: string): Promise<void> {
+  await (await getDb()).delete('trash', id);
+}
+
+export async function getAllTombstones(): Promise<Tombstone[]> {
+  return (await getDb()).getAll('tombstones');
+}
+
+// --- Локальные настройки (chrome.storage.local) ---
+
+const SETTINGS_KEY = 'settings';
+const ACTIVE_SESSION_KEY = 'activeSessionId';
+const RUNTIME_KEY = 'runtime';
+
+function sanitizeSettings(raw: unknown): LocalSettings {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof LocalSettings, unknown>>;
+  return {
+    theme: src.theme === 'light' || src.theme === 'dark' || src.theme === 'system' ? src.theme : DEFAULT_SETTINGS.theme,
+    uiKit: src.uiKit === 'contrast' ? 'contrast' : 'flat',
+    sessionSwitchMode:
+      typeof src.sessionSwitchMode === 'string' &&
+      (SESSION_SWITCH_MODES as readonly string[]).includes(src.sessionSwitchMode)
+        ? (src.sessionSwitchMode as LocalSettings['sessionSwitchMode'])
+        : DEFAULT_SETTINGS.sessionSwitchMode,
+    sessionDisplay: src.sessionDisplay === 'tabs' ? 'tabs' : 'list',
+    paneLayout: src.paneLayout === 2 ? 2 : 1,
+    confirmApply: typeof src.confirmApply === 'boolean' ? src.confirmApply : DEFAULT_SETTINGS.confirmApply,
+  };
+}
+
+export async function getSettings(): Promise<LocalSettings> {
+  const stored = await browser.storage.local.get(SETTINGS_KEY);
+  return sanitizeSettings(stored[SETTINGS_KEY]);
+}
+
+export async function saveSettings(patch: Partial<LocalSettings>): Promise<LocalSettings> {
+  const next = sanitizeSettings({ ...(await getSettings()), ...patch });
+  await browser.storage.local.set({ [SETTINGS_KEY]: next });
+  return next;
+}
+
+export async function getActiveSessionId(): Promise<string | null> {
+  const stored = await browser.storage.local.get(ACTIVE_SESSION_KEY);
+  const value = stored[ACTIVE_SESSION_KEY];
+  return typeof value === 'string' && value ? value : null;
+}
+
+export async function setActiveSessionId(id: string | null): Promise<void> {
+  if (id === null) await browser.storage.local.remove(ACTIVE_SESSION_KEY);
+  else await browser.storage.local.set({ [ACTIVE_SESSION_KEY]: id });
+}
+
+// --- Runtime (chrome.storage.session) ---
+
+export function emptyRuntime(): RuntimeState {
+  return { managedWindowId: null, bindings: {}, groupBindings: {}, orphanBindings: {} };
+}
+
+function sanitizeRuntime(raw: unknown): RuntimeState {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Partial<RuntimeState>;
+  const numericRecord = (value: unknown): Record<string, number> => {
+    const out: Record<string, number> = {};
+    if (value && typeof value === 'object') {
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+      }
+    }
+    return out;
+  };
+  return {
+    managedWindowId: typeof src.managedWindowId === 'number' ? src.managedWindowId : null,
+    bindings: numericRecord(src.bindings),
+    groupBindings: numericRecord(src.groupBindings),
+    orphanBindings: numericRecord(src.orphanBindings),
+  };
+}
+
+export async function getRuntime(): Promise<RuntimeState> {
+  const stored = await browser.storage.session.get(RUNTIME_KEY);
+  return sanitizeRuntime(stored[RUNTIME_KEY]);
+}
+
+export async function saveRuntime(runtime: RuntimeState): Promise<void> {
+  await browser.storage.session.set({ [RUNTIME_KEY]: runtime });
+}

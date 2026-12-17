@@ -1,0 +1,782 @@
+// Состояние UI и действия. Единственный способ изменить данные — RPC-вызовы в Service Worker.
+// См. docs/02-architecture.md §2.4 и docs/05-ui-spec.md.
+
+import { computed, reactive } from 'vue';
+import type {
+  ApplyReport,
+  CaptureReport,
+  ExportFile,
+  ImportReport,
+  LocalSettings,
+  Session,
+  SessionSummary,
+  SessionSwitchResult,
+  Snapshot,
+  TabGroup,
+  TabRecord,
+  ViewConfig,
+} from '../core/types';
+import {
+  clearSelection as clearSelectionState,
+  clickSelect,
+  selectAll,
+} from '../core/selection';
+import type { ClickModifiers } from '../core/selection';
+import { buildPaneModel } from './derive';
+import type { PaneModel } from './derive';
+import { rpc, RpcCallError } from './rpc-client';
+import {
+  applyReportHeadline,
+  batchesCount,
+  captureToast,
+  copiedToast,
+  diffTotal,
+  importDoneToast,
+  movedToTrashToast,
+  recordsCount,
+  restoredToast,
+  switchResultToast,
+  t,
+} from './texts';
+import type { RpcEventName } from '../service/rpc';
+
+// ---------- Типы состояния ----------
+
+export type BusyKind = 'capture' | 'apply' | 'switch' | 'import' | 'export' | null;
+export type ToastKind = 'info' | 'success' | 'error';
+export type FlagName = 'favorite' | 'read' | 'pinned';
+
+export interface Toast {
+  id: number;
+  kind: ToastKind;
+  text: string;
+}
+
+export type Dialog =
+  | { kind: 'switch'; targetId: string }
+  | { kind: 'apply' }
+  | { kind: 'apply-report'; title: string; report: ApplyReport; note?: string }
+  | { kind: 'import'; file: ExportFile; fileName: string }
+  | {
+      kind: 'confirm';
+      title: string;
+      message: string;
+      confirmLabel: string;
+      danger: boolean;
+      run: () => Promise<void>;
+    };
+
+interface UiState {
+  snapshot: Snapshot | null;
+  /** Текст последней ошибки связи; null — связь есть. */
+  loadError: string | null;
+  busy: BusyKind;
+  selected: Set<string>;
+  anchorId: string | null;
+  search: string;
+  dialog: Dialog | null;
+  trashOpen: boolean;
+  settingsOpen: boolean;
+  editingTabId: string | null;
+  editingGroupId: string | null;
+  sidebarCollapsed: boolean;
+  applyAddNewLive: boolean;
+  toasts: Toast[];
+}
+
+export const state = reactive<UiState>({
+  snapshot: null,
+  loadError: null,
+  busy: null,
+  selected: new Set<string>(),
+  anchorId: null,
+  search: '',
+  dialog: null,
+  trashOpen: false,
+  settingsOpen: false,
+  editingTabId: null,
+  editingGroupId: null,
+  sidebarCollapsed: false,
+  applyAddNewLive: true,
+  toasts: [],
+});
+
+const EMPTY_MODEL: PaneModel = {
+  items: [],
+  visibleIds: [],
+  groupsById: new Map(),
+  total: 0,
+  shown: 0,
+  pinnedCount: 0,
+  hasQuery: false,
+};
+
+export const pane = computed<PaneModel>(() =>
+  state.snapshot ? buildPaneModel(state.snapshot, state.search) : EMPTY_MODEL,
+);
+
+/** Активная сессия (сводка) или null. */
+export function activeSession(): SessionSummary | null {
+  const snap = state.snapshot;
+  if (!snap || !snap.activeSessionId) return null;
+  return snap.sessions.find((s) => s.id === snap.activeSessionId) ?? null;
+}
+
+export function totalDiff(): number {
+  const d = state.snapshot?.diff;
+  return d ? diffTotal(d) : 0;
+}
+
+export function errorText(error: unknown): string {
+  if (error instanceof RpcCallError) return error.message;
+  if (error instanceof Error) return error.message;
+  return String(error);
+}
+
+// ---------- Тосты ----------
+
+let toastSeq = 0;
+
+export function toast(kind: ToastKind, text: string): void {
+  const id = (toastSeq += 1);
+  state.toasts.push({ id, kind, text });
+  if (state.toasts.length > 4) state.toasts.splice(0, state.toasts.length - 4);
+  setTimeout(() => dismissToast(id), kind === 'error' ? 8000 : 4500);
+}
+
+export function dismissToast(id: number): void {
+  const index = state.toasts.findIndex((item) => item.id === id);
+  if (index !== -1) state.toasts.splice(index, 1);
+}
+
+// ---------- Тема и UI-кит ----------
+
+function systemPrefersDark(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+export function applyAppearance(settings: LocalSettings): void {
+  if (typeof document === 'undefined') return;
+  const resolved = settings.theme === 'system' ? (systemPrefersDark() ? 'dark' : 'light') : settings.theme;
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.dataset.kit = settings.uiKit;
+}
+
+// ---------- Синхронизация снимка ----------
+
+let refreshSeq = 0;
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+let initStarted = false;
+
+function applySnapshot(snap: Snapshot): void {
+  state.snapshot = snap;
+  state.loadError = null;
+
+  const ids = new Set(snap.tabs.map((tab) => tab.id));
+  for (const id of [...state.selected]) {
+    if (!ids.has(id)) state.selected.delete(id);
+  }
+  if (state.anchorId !== null && !ids.has(state.anchorId)) state.anchorId = null;
+  if (state.editingTabId !== null && !ids.has(state.editingTabId)) state.editingTabId = null;
+  if (state.editingGroupId !== null && !snap.groups.some((g) => g.id === state.editingGroupId)) {
+    state.editingGroupId = null;
+  }
+  applyAppearance(snap.settings);
+}
+
+async function refreshSnapshot(): Promise<boolean> {
+  const seq = (refreshSeq += 1);
+  try {
+    const snap = await rpc.call<Snapshot>('getSnapshot');
+    if (seq !== refreshSeq) return true;
+    applySnapshot(snap);
+    return true;
+  } catch (error) {
+    if (seq !== refreshSeq) return true;
+    state.loadError = errorText(error);
+    return false;
+  }
+}
+
+function scheduleEventRefresh(): void {
+  if (refreshTimer !== null) return;
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    void refreshSnapshot();
+  }, 120);
+}
+
+function onRpcEvent(event: RpcEventName): void {
+  if (event === 'state-changed' || event === 'live-changed') scheduleEventRefresh();
+}
+
+/** Создаёт «Основную» и сразу считывает вкладки, если сессий ещё нет. */
+async function bootstrapIfEmpty(): Promise<void> {
+  if (!state.snapshot || state.snapshot.sessions.length > 0) return;
+  state.busy = 'capture';
+  try {
+    const report = await rpc.call<CaptureReport>('capture');
+    await refreshSnapshot();
+    toast('success', `Создана сессия «Основная». ${captureToast(report)}`);
+  } catch (error) {
+    toast('error', errorText(error));
+  } finally {
+    state.busy = null;
+  }
+}
+
+/** Запуск страницы приложения: подключение к SW, первый снимок, авто-создание сессии. */
+export async function init(): Promise<void> {
+  if (initStarted) return;
+  initStarted = true;
+  rpc.onEvent(onRpcEvent);
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    media.addEventListener('change', () => {
+      const settings = state.snapshot?.settings;
+      if (settings && settings.theme === 'system') applyAppearance(settings);
+    });
+  }
+  const ok = await refreshSnapshot();
+  if (ok) await bootstrapIfEmpty();
+}
+
+export async function retryConnect(): Promise<void> {
+  state.loadError = null;
+  const ok = await refreshSnapshot();
+  if (ok) await bootstrapIfEmpty();
+}
+
+// ---------- Pull / Apply ----------
+
+export async function capture(): Promise<void> {
+  if (state.busy) return;
+  state.busy = 'capture';
+  try {
+    const report = await rpc.call<CaptureReport>('capture');
+    await refreshSnapshot();
+    toast('success', captureToast(report));
+  } catch (error) {
+    toast('error', errorText(error));
+  } finally {
+    state.busy = null;
+  }
+}
+
+export function requestApply(): void {
+  const snap = state.snapshot;
+  if (!snap || !snap.activeSessionId) {
+    toast('error', 'Нет активной сессии.');
+    return;
+  }
+  if (state.busy) return;
+  if (totalDiff() === 0) {
+    toast('info', 'Всё совпадает — применять нечего.');
+    return;
+  }
+  if (snap.settings.confirmApply) {
+    state.applyAddNewLive = true;
+    state.dialog = { kind: 'apply' };
+    return;
+  }
+  void runApply(false);
+}
+
+export async function runApply(addNewLive: boolean): Promise<void> {
+  if (state.busy) return;
+  state.dialog = null;
+  state.busy = 'apply';
+  try {
+    const report = await rpc.call<ApplyReport>('apply', { addNewLive });
+    await refreshSnapshot();
+    const hasIssues = report.skipped.length > 0 || report.warnings.length > 0;
+    if (hasIssues) {
+      state.dialog = { kind: 'apply-report', title: t.applyReportTitleWarn, report };
+    } else {
+      toast('success', applyReportHeadline(report));
+    }
+  } catch (error) {
+    toast('error', errorText(error));
+  } finally {
+    state.busy = null;
+  }
+}
+
+// ---------- Сессии ----------
+
+export async function createSession(name?: string): Promise<void> {
+  if (state.busy) return;
+  try {
+    const session = await rpc.call<Session>('createSession', { name });
+    await refreshSnapshot();
+    toast('success', `Создана сессия «${session.name}».`);
+  } catch (error) {
+    toast('error', errorText(error));
+  }
+}
+
+export async function renameSession(sessionId: string, name: string): Promise<boolean> {
+  const trimmed = name.trim();
+  if (!trimmed) {
+    toast('error', 'Название сессии не может быть пустым.');
+    return false;
+  }
+  try {
+    await rpc.call<Session>('renameSession', { sessionId, name: trimmed });
+    await refreshSnapshot();
+    return true;
+  } catch (error) {
+    toast('error', errorText(error));
+    return false;
+  }
+}
+
+export function requestSwitchSession(sessionId: string): void {
+  const snap = state.snapshot;
+  if (!snap || state.busy) return;
+  if (snap.activeSessionId === sessionId) return;
+  const target = snap.sessions.find((s) => s.id === sessionId);
+  if (!target) {
+    toast('error', 'Сессия не найдена.');
+    return;
+  }
+  const mode = snap.settings.sessionSwitchMode;
+  if (mode === 'ask') {
+    state.dialog = { kind: 'switch', targetId: sessionId };
+    return;
+  }
+  void runSwitch(sessionId, mode === 'save-and-switch');
+}
+
+export async function runSwitch(
+  sessionId: string,
+  saveCurrent: boolean,
+  remember?: 'save-and-switch' | 'switch-without-saving',
+): Promise<void> {
+  if (state.busy) return;
+  state.dialog = null;
+  state.busy = 'switch';
+  try {
+    const result = await rpc.call<SessionSwitchResult>('switchSession', {
+      sessionId,
+      saveCurrent,
+      rememberMode: remember,
+    });
+    state.selected = new Set<string>();
+    state.anchorId = null;
+    state.search = '';
+    state.editingTabId = null;
+    state.editingGroupId = null;
+    await refreshSnapshot();
+    const session = state.snapshot?.sessions.find((s) => s.id === result.sessionId);
+    const report = result.apply;
+    if (report && (report.skipped.length > 0 || report.warnings.length > 0)) {
+      state.dialog = {
+        kind: 'apply-report',
+        title: `Сессия «${session?.name ?? ''}» активна`,
+        report,
+        note: result.capture ? captureToast(result.capture) : undefined,
+      };
+    } else {
+      toast(
+        'success',
+        switchResultToast(session?.name ?? '', result.capture, report?.opened ?? 0, report?.closed ?? 0),
+      );
+    }
+  } catch (error) {
+    toast('error', errorText(error));
+  } finally {
+    state.busy = null;
+  }
+}
+
+// ---------- Записи ----------
+
+export async function setFlag(flag: FlagName, value: boolean, ids: readonly string[]): Promise<void> {
+  if (ids.length === 0) return;
+  try {
+    await rpc.call('setFlag', { ids: [...ids], flag, value });
+    await refreshSnapshot();
+  } catch (error) {
+    toast('error', errorText(error));
+  }
+}
+
+export async function toggleFlag(tab: TabRecord, flag: FlagName): Promise<void> {
+  await setFlag(flag, !tab[flag], [tab.id]);
+}
+
+export function startRenameTab(id: string): void {
+  state.editingGroupId = null;
+  state.editingTabId = id;
+}
+
+export function startRenameGroup(id: string): void {
+  state.editingTabId = null;
+  state.editingGroupId = id;
+}
+
+export function cancelRename(): void {
+  state.editingTabId = null;
+  state.editingGroupId = null;
+}
+
+export async function renameTab(id: string, title: string): Promise<void> {
+  state.editingTabId = null;
+  const trimmed = title.trim();
+  const tab = state.snapshot?.tabs.find((item) => item.id === id);
+  if (!trimmed) {
+    toast('error', 'Название не может быть пустым.');
+    return;
+  }
+  if (tab && tab.title === trimmed && tab.titleCustomized) return;
+  try {
+    await rpc.call('updateTab', { id, patch: { title: trimmed } });
+    await refreshSnapshot();
+  } catch (error) {
+    toast('error', errorText(error));
+    void refreshSnapshot();
+  }
+}
+
+export async function deleteTabs(ids: readonly string[]): Promise<void> {
+  if (ids.length === 0) return;
+  try {
+    await rpc.call('deleteTabs', { ids: [...ids] });
+    for (const id of ids) state.selected.delete(id);
+    if (state.anchorId !== null && ids.includes(state.anchorId)) state.anchorId = null;
+    await refreshSnapshot();
+    toast('success', movedToTrashToast(ids.length));
+  } catch (error) {
+    toast('error', errorText(error));
+  }
+}
+
+export async function openRecord(id: string): Promise<void> {
+  try {
+    await rpc.call('openRecord', { id });
+    await refreshSnapshot();
+  } catch (error) {
+    toast('error', errorText(error));
+  }
+}
+
+function legacyCopy(text: string): void {
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.top = '-1000px';
+  area.style.opacity = '0';
+  document.body.appendChild(area);
+  area.select();
+  const ok = document.execCommand('copy');
+  document.body.removeChild(area);
+  if (!ok) throw new Error('copy failed');
+}
+
+export async function copyLinks(ids: readonly string[]): Promise<void> {
+  const snap = state.snapshot;
+  if (!snap || ids.length === 0) return;
+  const wanted = new Set(ids);
+  const model = pane.value;
+  const visibleSet = new Set(model.visibleIds);
+  const orderedIds = [
+    ...model.visibleIds.filter((id) => wanted.has(id)),
+    ...snap.tabs.filter((tab) => wanted.has(tab.id) && !visibleSet.has(tab.id)).map((tab) => tab.id),
+  ];
+  const byId = new Map(snap.tabs.map((tab) => [tab.id, tab]));
+  const urls = orderedIds
+    .map((id) => byId.get(id)?.url ?? '')
+    .filter((url) => url.trim().length > 0);
+  if (urls.length === 0) {
+    toast('info', 'У выбранных записей нет ссылок.');
+    return;
+  }
+  const text = urls.join('\n');
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('success', copiedToast(urls.length));
+  } catch {
+    try {
+      legacyCopy(text);
+      toast('success', copiedToast(urls.length));
+    } catch {
+      toast('error', 'Не удалось скопировать ссылки в буфер обмена.');
+    }
+  }
+}
+
+// ---------- Группы ----------
+
+export async function updateGroup(
+  groupId: string,
+  patch: Partial<Pick<TabGroup, 'name' | 'color' | 'collapsed'>>,
+): Promise<void> {
+  try {
+    await rpc.call('updateGroup', { groupId, patch });
+    await refreshSnapshot();
+  } catch (error) {
+    toast('error', errorText(error));
+  }
+}
+
+export async function toggleGroupCollapsed(group: TabGroup): Promise<void> {
+  await updateGroup(group.id, { collapsed: !group.collapsed });
+}
+
+export async function renameGroup(groupId: string, name: string): Promise<void> {
+  state.editingGroupId = null;
+  const trimmed = name.trim();
+  if (!trimmed) {
+    toast('error', 'Название группы не может быть пустым.');
+    return;
+  }
+  const group = state.snapshot?.groups.find((g) => g.id === groupId);
+  if (group && group.name === trimmed) return;
+  await updateGroup(groupId, { name: trimmed });
+}
+
+export function requestDeleteGroup(group: TabGroup): void {
+  const count = (state.snapshot?.tabs ?? []).filter((tab) => tab.groupId === group.id).length;
+  state.dialog = {
+    kind: 'confirm',
+    title: 'Удалить группу?',
+    message: `Группа «${group.name}» и ${recordsCount(count)} будут перенесены в корзину. Вкладки в браузере останутся открытыми до применения.`,
+    confirmLabel: 'Удалить группу',
+    danger: true,
+    run: async () => {
+      await rpc.call('deleteGroup', { groupId: group.id });
+      await refreshSnapshot();
+      toast('success', `Группа «${group.name}» перенесена в корзину.`);
+    },
+  };
+}
+
+// ---------- Корзина ----------
+
+export async function restoreTrash(batchId: string): Promise<void> {
+  const batch = state.snapshot?.trash.find((b) => b.id === batchId);
+  try {
+    await rpc.call('restoreTrash', { batchId });
+    await refreshSnapshot();
+    toast('success', restoredToast(batch?.tabs.length ?? 0));
+  } catch (error) {
+    toast('error', errorText(error));
+  }
+}
+
+export function requestClearTrash(): void {
+  const snap = state.snapshot;
+  if (!snap || snap.trash.length === 0) return;
+  state.dialog = {
+    kind: 'confirm',
+    title: 'Очистить корзину?',
+    message: `${batchesCount(snap.trash.length)}. ${t.trashWillBeDeleted}`,
+    confirmLabel: t.trashClear,
+    danger: true,
+    run: async () => {
+      await rpc.call('clearTrash');
+      await refreshSnapshot();
+      toast('success', 'Корзина очищена.');
+    },
+  };
+}
+
+export async function confirmDialog(): Promise<void> {
+  const dialog = state.dialog;
+  if (!dialog || dialog.kind !== 'confirm') return;
+  state.dialog = null;
+  try {
+    await dialog.run();
+  } catch (error) {
+    toast('error', errorText(error));
+  }
+}
+
+export function closeDialog(): void {
+  state.dialog = null;
+}
+
+// ---------- Вид и настройки ----------
+
+export async function updateView(patch: Partial<ViewConfig>): Promise<void> {
+  try {
+    await rpc.call('updateView', patch);
+    await refreshSnapshot();
+  } catch (error) {
+    toast('error', errorText(error));
+  }
+}
+
+export function setViewMode(mode: ViewConfig['mode']): void {
+  const view = state.snapshot?.activeView;
+  if (!view || view.mode === mode) return;
+  void updateView({ mode });
+}
+
+export async function updateSettings(patch: Partial<LocalSettings>): Promise<void> {
+  const snap = state.snapshot;
+  if (snap) {
+    // Оптимистично применяем тему/кит, чтобы интерфейс реагировал мгновенно.
+    snap.settings = { ...snap.settings, ...patch };
+    applyAppearance(snap.settings);
+  }
+  try {
+    const settings = await rpc.call<LocalSettings>('updateSettings', patch);
+    if (state.snapshot) {
+      state.snapshot.settings = settings;
+      applyAppearance(settings);
+    }
+  } catch (error) {
+    toast('error', errorText(error));
+    await refreshSnapshot();
+  }
+}
+
+export function cycleTheme(): void {
+  const current = state.snapshot?.settings.theme ?? 'system';
+  const next: LocalSettings['theme'] = current === 'system' ? 'light' : current === 'light' ? 'dark' : 'system';
+  void updateSettings({ theme: next });
+}
+
+// ---------- Экспорт / импорт ----------
+
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : String(n);
+}
+
+export function backupFileName(date: Date): string {
+  const y = date.getFullYear();
+  const m = pad2(date.getMonth() + 1);
+  const d = pad2(date.getDate());
+  const hh = pad2(date.getHours());
+  const mm = pad2(date.getMinutes());
+  return `wtabs-backup-${y}-${m}-${d}_${hh}${mm}.json`;
+}
+
+function downloadJson(file: ExportFile, fileName: string): void {
+  const blob = new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+export async function exportData(): Promise<void> {
+  if (state.busy) return;
+  state.busy = 'export';
+  try {
+    const file = await rpc.call<ExportFile>('exportData', undefined, 60_000);
+    const name = backupFileName(new Date());
+    downloadJson(file, name);
+    toast('success', `Файл резервной копии сохранён: ${name}.`);
+  } catch (error) {
+    toast('error', errorText(error));
+  } finally {
+    state.busy = null;
+  }
+}
+
+export function prepareImportFromText(text: string, fileName: string): void {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    toast('error', t.importInvalidJson);
+    return;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    toast('error', t.importInvalidFormat);
+    return;
+  }
+  const file = parsed as Partial<ExportFile>;
+  if (file.format !== 'wtabs-backup') {
+    toast('error', t.importInvalidFormat);
+    return;
+  }
+  if (file.schemaVersion !== 1) {
+    toast('error', t.importInvalidVersion);
+    return;
+  }
+  const data = file.data;
+  if (
+    !data ||
+    typeof data !== 'object' ||
+    !Array.isArray(data.sessions) ||
+    !Array.isArray(data.tabs) ||
+    !Array.isArray(data.groups)
+  ) {
+    toast('error', 'Файл повреждён: отсутствуют обязательные разделы.');
+    return;
+  }
+  state.dialog = { kind: 'import', file: parsed as ExportFile, fileName };
+}
+
+export async function confirmImport(): Promise<void> {
+  const dialog = state.dialog;
+  if (!dialog || dialog.kind !== 'import' || state.busy) return;
+  state.busy = 'import';
+  try {
+    const report = await rpc.call<ImportReport>('importData', { file: dialog.file }, 60_000);
+    state.dialog = null;
+    state.selected = new Set<string>();
+    state.anchorId = null;
+    state.search = '';
+    state.editingTabId = null;
+    state.editingGroupId = null;
+    await refreshSnapshot();
+    toast('success', importDoneToast(report));
+  } catch (error) {
+    toast('error', errorText(error));
+  } finally {
+    state.busy = null;
+  }
+}
+
+// ---------- Выделение ----------
+
+export function selectTab(id: string, modifiers: ClickModifiers = {}): void {
+  const next = clickSelect(new Set(state.selected), state.anchorId, id, pane.value.visibleIds, modifiers);
+  state.selected = next.selected;
+  state.anchorId = next.anchorId;
+}
+
+export function selectAllVisible(): void {
+  const next = selectAll(pane.value.visibleIds, state.anchorId);
+  state.selected = next.selected;
+  state.anchorId = next.anchorId;
+}
+
+export function clearSelection(): void {
+  const next = clearSelectionState();
+  state.selected = next.selected;
+  state.anchorId = next.anchorId;
+}
+
+export function applyMarquee(ids: readonly string[], additive: boolean): void {
+  const next = additive ? new Set<string>([...state.selected, ...ids]) : new Set<string>(ids);
+  state.selected = next;
+  state.anchorId = null;
+}
+
+/** Выделенные записи в порядке отображения панели. */
+export function selectedInOrder(): TabRecord[] {
+  const snap = state.snapshot;
+  if (!snap) return [];
+  const byId = new Map(snap.tabs.map((tab) => [tab.id, tab]));
+  const out: TabRecord[] = [];
+  for (const id of pane.value.visibleIds) {
+    if (state.selected.has(id)) {
+      const tab = byId.get(id);
+      if (tab) out.push(tab);
+    }
+  }
+  return out;
+}

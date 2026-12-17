@@ -1,0 +1,426 @@
+<script setup lang="ts">
+import { computed, nextTick, ref } from 'vue';
+import type { SessionSummary } from '../../core/types';
+import { state } from '../store';
+import * as store from '../store';
+import { diffParts, recordsCount, t } from '../texts';
+
+const sidebarEl = ref<HTMLElement | null>(null);
+
+const sessions = computed(() => state.snapshot?.sessions ?? []);
+const collapsed = computed(() => state.sidebarCollapsed);
+const tabsDisplay = computed(() => state.snapshot?.settings.sessionDisplay === 'tabs');
+const activeId = computed(() => state.snapshot?.activeSessionId ?? null);
+const diffCount = computed(() => store.totalDiff());
+
+const creating = ref(false);
+const newName = ref('');
+const editingId = ref<string | null>(null);
+const editName = ref('');
+
+function focusInput(selector: string): void {
+  void nextTick(() => {
+    const input = sidebarEl.value?.querySelector<HTMLInputElement>(selector);
+    input?.focus();
+    input?.select();
+  });
+}
+
+function startCreate(): void {
+  creating.value = true;
+  editingId.value = null;
+  newName.value = '';
+  focusInput('input.side-input');
+}
+
+function cancelCreate(): void {
+  creating.value = false;
+  newName.value = '';
+}
+
+async function submitCreate(): Promise<void> {
+  const name = newName.value.trim();
+  if (!name) {
+    cancelCreate();
+    return;
+  }
+  creating.value = false;
+  newName.value = '';
+  await store.createSession(name);
+}
+
+function onAddClick(): void {
+  if (state.busy !== null) return;
+  if (collapsed.value) {
+    // В свёрнутой панели нет места для поля ввода — создаём сессию с именем по умолчанию.
+    void store.createSession();
+  } else {
+    startCreate();
+  }
+}
+
+function initial(name: string): string {
+  return name.trim().charAt(0).toUpperCase() || '?';
+}
+
+function sessionTitle(session: SessionSummary): string {
+  let text = `${session.name} — ${recordsCount(session.tabCount)}`;
+  if (session.id === activeId.value) {
+    const diff = state.snapshot?.diff;
+    if (diff && diffCount.value > 0) {
+      text += `. ${t.diffTooltipPrefix}: ${diffParts(diff).join('; ')}`;
+    } else {
+      text += `. ${t.activeSessionMark}`;
+    }
+  }
+  return text;
+}
+
+function onSessionClick(session: SessionSummary): void {
+  if (editingId.value === session.id) return;
+  if (state.busy !== null) return;
+  store.requestSwitchSession(session.id);
+}
+
+function beginEdit(session: SessionSummary): void {
+  creating.value = false;
+  editingId.value = session.id;
+  editName.value = session.name;
+  focusInput('input.side-input');
+}
+
+function cancelEdit(): void {
+  editingId.value = null;
+}
+
+async function commitEdit(session: SessionSummary): Promise<void> {
+  if (editingId.value !== session.id) return;
+  const value = editName.value;
+  editingId.value = null;
+  if (value.trim() === session.name) return;
+  await store.renameSession(session.id, value);
+}
+</script>
+
+<template>
+  <aside
+    ref="sidebarEl"
+    class="sidebar"
+    :class="{ 'is-collapsed': collapsed, 'is-tabs': tabsDisplay && !collapsed }"
+    :aria-label="t.sessions"
+  >
+    <header class="side-head">
+      <span v-if="!collapsed" class="side-title">{{ t.sessions }}</span>
+      <button
+        type="button"
+        class="wt-icon-btn side-add"
+        :title="t.addSession"
+        :aria-label="t.addSession"
+        :disabled="state.busy !== null"
+        @click="onAddClick"
+      >
+        +
+      </button>
+    </header>
+
+    <form v-if="creating && !collapsed" class="side-form" @submit.prevent="submitCreate">
+      <input
+        v-model="newName"
+        class="wt-input side-input"
+        type="text"
+        maxlength="80"
+        :placeholder="t.sessionNamePlaceholder"
+        :aria-label="t.sessionNamePlaceholder"
+        @keydown.esc.stop.prevent="cancelCreate"
+      />
+      <div class="side-form-actions">
+        <button type="submit" class="wt-btn wt-btn-sm wt-btn-primary">{{ t.create }}</button>
+        <button type="button" class="wt-btn wt-btn-sm" @click="cancelCreate">{{ t.cancel }}</button>
+      </div>
+    </form>
+
+    <div class="side-list" role="list">
+      <div
+        v-for="session in sessions"
+        :key="session.id"
+        class="session"
+        role="listitem"
+        :class="{ 'is-active': session.id === activeId, 'is-editing': editingId === session.id }"
+        :title="sessionTitle(session)"
+        tabindex="0"
+        @click="onSessionClick(session)"
+        @keydown.enter.prevent="onSessionClick(session)"
+        @keydown.space.prevent="onSessionClick(session)"
+      >
+        <template v-if="collapsed">
+          <span class="session-initial">{{ initial(session.name) }}</span>
+          <span v-if="session.id === activeId && diffCount > 0" class="session-dot" aria-hidden="true"></span>
+        </template>
+        <template v-else-if="editingId === session.id">
+          <input
+            v-model="editName"
+            class="wt-input side-input"
+            type="text"
+            maxlength="80"
+            :aria-label="t.rename"
+            @click.stop
+            @keydown.enter.prevent="commitEdit(session)"
+            @keydown.esc.stop.prevent="cancelEdit"
+            @blur="commitEdit(session)"
+          />
+        </template>
+        <template v-else>
+          <span class="session-name">{{ session.name }}</span>
+          <span
+            v-if="session.id === activeId && diffCount > 0"
+            class="session-dot"
+            :title="`${t.diffTooltipPrefix}: ${diffCount}`"
+          ></span>
+          <span class="session-count wt-muted">{{ session.tabCount }}</span>
+          <button
+            type="button"
+            class="wt-icon-btn session-edit"
+            :title="t.rename"
+            :aria-label="t.rename"
+            @click.stop="beginEdit(session)"
+          >
+            ✎
+          </button>
+        </template>
+      </div>
+      <div v-if="sessions.length === 0 && !collapsed" class="side-empty wt-muted">{{ t.noSessions }}</div>
+    </div>
+
+    <footer class="side-foot">
+      <button
+        type="button"
+        class="wt-btn wt-btn-ghost wt-btn-sm side-toggle"
+        :title="collapsed ? t.expandSidebar : t.collapseSidebar"
+        :aria-label="collapsed ? t.expandSidebar : t.collapseSidebar"
+        @click="state.sidebarCollapsed = !state.sidebarCollapsed"
+      >
+        {{ collapsed ? '›' : '‹' }}
+        <span v-if="!collapsed">{{ t.collapseSidebar }}</span>
+      </button>
+    </footer>
+  </aside>
+</template>
+
+<style scoped>
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: var(--wt-sidebar-w);
+  min-height: 0;
+  background: var(--wt-surface);
+  border-right: 1px solid var(--wt-border);
+}
+
+.sidebar.is-collapsed {
+  width: var(--wt-sidebar-collapsed-w);
+}
+
+.side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wt-sp-3);
+  height: var(--wt-pane-head-h);
+  padding: 0 var(--wt-sp-3) 0 var(--wt-sp-5);
+  border-bottom: 1px solid var(--wt-border);
+  flex: none;
+}
+
+.sidebar.is-collapsed .side-head {
+  justify-content: center;
+  padding: 0;
+}
+
+.side-title {
+  font-size: var(--wt-font-size-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--wt-muted);
+}
+
+.side-add {
+  font-size: var(--wt-font-size-xl);
+  font-weight: 400;
+}
+
+.side-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wt-sp-3);
+  padding: var(--wt-sp-4);
+  border-bottom: 1px solid var(--wt-border);
+  flex: none;
+}
+
+.side-input {
+  width: 100%;
+  height: calc(var(--wt-control-h) - 2px);
+  padding: 0 var(--wt-sp-3);
+}
+
+.side-form-actions {
+  display: flex;
+  gap: var(--wt-sp-3);
+}
+
+.side-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--wt-sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--wt-sp-1);
+}
+
+.sidebar.is-collapsed .side-list {
+  align-items: center;
+  padding: var(--wt-sp-2);
+}
+
+.sidebar.is-tabs .side-list {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: var(--wt-sp-2);
+}
+
+.session {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--wt-sp-2);
+  min-height: calc(var(--wt-control-h) + 2px);
+  padding: 0 var(--wt-sp-2) 0 var(--wt-sp-4);
+  border-left: 3px solid transparent;
+  border-radius: var(--wt-radius);
+  cursor: pointer;
+  user-select: none;
+}
+
+.session:hover {
+  background: var(--wt-hover);
+}
+
+.session.is-active {
+  background: var(--wt-accent-soft);
+  border-left-color: var(--wt-accent);
+}
+
+.sidebar.is-tabs .session {
+  border-left: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--wt-radius) var(--wt-radius) 0 0;
+}
+
+.sidebar.is-tabs .session.is-active {
+  border-bottom-color: var(--wt-accent);
+}
+
+.session-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session.is-active .session-name {
+  font-weight: 600;
+  color: var(--wt-accent);
+}
+
+.session-count {
+  flex: none;
+  font-size: var(--wt-font-size-xs);
+}
+
+.session-dot {
+  flex: none;
+  width: var(--wt-sp-3);
+  height: var(--wt-sp-3);
+  border-radius: 50%;
+  background: var(--wt-warn);
+}
+
+.session-edit {
+  width: var(--wt-row-action);
+  height: var(--wt-row-action);
+  font-size: var(--wt-font-size-sm);
+  opacity: 0;
+}
+
+.session:hover .session-edit,
+.session-edit:focus-visible {
+  opacity: 1;
+}
+
+.sidebar.is-collapsed .session {
+  justify-content: center;
+  width: 100%;
+  padding: 0;
+  border-left-width: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--wt-radius);
+}
+
+.sidebar.is-collapsed .session.is-active {
+  border-bottom-color: var(--wt-accent);
+}
+
+.session-initial {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--wt-control-h) - 2px);
+  height: calc(var(--wt-control-h) - 2px);
+  border-radius: var(--wt-radius);
+  background: var(--wt-surface-2);
+  color: var(--wt-text);
+  font-size: var(--wt-font-size-sm);
+  font-weight: 600;
+}
+
+.session.is-active .session-initial {
+  background: var(--wt-accent);
+  color: var(--wt-accent-text);
+}
+
+.sidebar.is-collapsed .session-dot {
+  position: absolute;
+  top: var(--wt-sp-2);
+  right: var(--wt-sp-2);
+}
+
+.side-empty {
+  padding: var(--wt-sp-4);
+  font-size: var(--wt-font-size-sm);
+  text-align: center;
+}
+
+.side-foot {
+  display: flex;
+  padding: var(--wt-sp-3);
+  border-top: 1px solid var(--wt-border);
+  flex: none;
+}
+
+.side-toggle {
+  justify-content: flex-start;
+  width: 100%;
+  color: var(--wt-muted);
+  overflow: hidden;
+}
+
+.sidebar.is-collapsed .side-toggle {
+  justify-content: center;
+  padding: 0;
+}
+</style>

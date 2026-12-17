@@ -1,0 +1,379 @@
+# 03. Модель данных
+
+Определения типов в коде: `src/core/types.ts` (этот документ — источник правды по смыслу и
+инвариантам; при расхождении сначала обновляется документ).
+
+## 3.1. Соглашения
+
+- **ID** — строка, `crypto.randomUUID()`. Стабильна между устройствами и экспортами.
+- **Время** — целое число, миллисекунды Unix (`Date.now()`).
+- **`updatedAt`** — меняется при любом изменении сущности; используется для слияния импортов.
+- **`sortKey`** — строка fractional indexing (`fractional-indexing`, алфавит base62).
+  Для вставки в начало/середину/конец используются `generateKeyBetween` /
+  `generateNKeysBetween`. Пустая строка не используется.
+- **Синхронизируемые сущности** (экспортируются): `Session`, `TabGroup`, `TabRecord`,
+  `FieldDef`, `TrashBatch`, `Tombstone`.
+- **Локальные (не экспортируются)**: `LocalSettings`, `RuntimeState`, `activeSessionId`.
+
+## 3.2. Сущности
+
+### Session — рабочая сессия
+
+```ts
+interface Session {
+  id: string;
+  name: string;                 // по умолчанию «Основная», «Сессия N»
+  sortKey: string;              // порядок в списке сессий
+  createdAt: number;
+  updatedAt: number;
+  lastCapturedAt: number | null; // последний Pull
+  lastAppliedAt: number | null;  // последний Apply
+  view: ViewConfig;              // настройки отображения этой сессии
+}
+```
+
+Активная сессия хранится отдельно — `activeSessionId` в `storage.local` (у каждого устройства
+своя). Сессия без записей допустима (пустая новая сессия).
+
+### TabGroup — группа вкладок
+
+```ts
+type GroupColor =
+  | 'grey' | 'blue' | 'red' | 'yellow' | 'green' | 'pink' | 'purple' | 'cyan' | 'orange';
+
+interface TabGroup {
+  id: string;
+  sessionId: string;
+  name: string;                 // по умолчанию «Группа»
+  color: GroupColor;
+  collapsed: boolean;           // сохраняется из нативной группы, применяется обратно
+  sortKey: string;              // позиция на верхнем уровне (вместе с одиночными записями)
+  createdAt: number;
+  updatedAt: number;
+}
+```
+
+Группа принадлежит ровно одной сессии. Пустая группа допустима в базе (в браузере не
+создаётся). Вложенных групп нет.
+
+### TabRecord — запись вкладки
+
+```ts
+type FieldValue = string | number | boolean | string[] | null;
+
+interface TabRecord {
+  id: string;
+  sessionId: string;
+  groupId: string | null;       // null — верхний уровень
+  url: string;                  // может быть пустой строкой только у «новой вкладки» браузера
+  title: string;                // отображаемое название (пользовательское, если titleCustomized)
+  originalTitle: string;        // последнее название из браузера/URL (на случай сброса переименования)
+  titleCustomized: boolean;     // true — Pull не перезаписывает title
+  faviconUrl: string | null;    // последний известный faviconUrl из браузера (может устареть)
+  sortKey: string;              // см. 3.3
+  pinned: boolean;
+  favorite: boolean;
+  read: boolean;
+  custom: Record<string, FieldValue>; // ключ — id пользовательского поля
+  createdAt: number;
+  updatedAt: number;
+}
+```
+
+Правила:
+
+- `pinned === true` ⇒ `groupId === null`.
+- `title` не пустой: при создании — из `tab.title`, иначе hostname/URL, иначе «Без названия».
+- Переименование пользователем: `title = новое`, `titleCustomized = true`. Сброс (в будущем):
+  `title = originalTitle || fallback`, `titleCustomized = false`.
+- `faviconUrl` — подсказка; UI использует `_favicon` (Chromium) или заглушку, если иконка не
+  загрузилась. В экспорт попадает как есть.
+- Закрытие реальной вкладки в браузере не удаляет запись.
+
+### ViewConfig — настройки вида сессии
+
+```ts
+type FieldId = string; // 'sys.title' | ... | uuid пользовательского поля
+
+interface ViewConfig {
+  mode: 'compact' | 'expanded';
+  urlDisplay: 'hover' | 'under-title' | 'hidden';
+  visibleFields: FieldId[];              // поля расширенного вида, в порядке показа
+  fieldWidths: Record<FieldId, number>;  // px для табличного расширенного вида (опционально)
+  sort: { fieldId: FieldId; direction: 'asc' | 'desc' } | null;
+}
+```
+
+Значения по умолчанию:
+
+```ts
+const DEFAULT_VIEW: ViewConfig = {
+  mode: 'compact',
+  urlDisplay: 'under-title',
+  visibleFields: ['sys.url', 'sys.group', 'sys.pinned', 'sys.favorite', 'sys.read', 'sys.createdAt'],
+  fieldWidths: {},
+  sort: null,
+};
+```
+
+Семантика:
+
+- `compact` — строка: favicon, название, индикаторы (закреплена, избранное, прочитано,
+  «не открыта в браузере»), URL согласно `urlDisplay`.
+- `expanded` — таблица/карточки с колонками `visibleFields` (название всегда первое), значения
+  можно редактировать (пользовательские поля и разрешённые системные).
+- Скрытие поля = удаление из `visibleFields` (настройки вида). В компактном виде детали просто
+  не показываются; расширенный вид показывает выбранные поля.
+- `sort` влияет только на отображение и не меняет `sortKey`; ручной drag&drop при активной
+  сортировке отключается (показывается подсказка).
+
+### FieldDef — пользовательское поле
+
+```ts
+type FieldType = 'text' | 'number' | 'checkbox' | 'select' | 'multiSelect' | 'date' | 'url';
+
+interface SelectOption {
+  id: string;
+  name: string;
+  color?: string; // токен цвета
+}
+
+interface FieldDef {
+  id: string;         // UUID, он же ключ в TabRecord.custom
+  name: string;       // «Статус», «Заметки»
+  type: FieldType;
+  options: SelectOption[]; // для select / multiSelect; иначе []
+  createdAt: number;
+  updatedAt: number;
+}
+```
+
+Системные поля заданы в коде (`src/core/fields.ts`) и не хранятся в `fields`:
+
+| ID | Название | Тип значения | Редактируемое | Комментарий |
+|---|---|---|---|---|
+| `sys.title` | Название | string | Да (переименование) | Всегда показывается |
+| `sys.url` | Ссылка | string (url) | В MVP — нет (меняется Pull) | Копируется в буфер |
+| `sys.group` | Группа | string \| null (название) | Через drag&drop | — |
+| `sys.pinned` | Закреплена | boolean | Да | Флаг |
+| `sys.favorite` | Избранное | boolean | Да | Флаг |
+| `sys.read` | Прочитано | boolean | Да | Флаг |
+| `sys.createdAt` | Создана | number (date) | Нет | — |
+
+Пользовательские поля:
+- `text` — строка; `url` — строка (валидный http/https/file URL или пустая);
+- `number` — конечное число или null;
+- `checkbox` — boolean;
+- `select` — `option.id` или null;
+- `multiSelect` — массив уникальных `option.id`;
+- `date` — epoch ms или null.
+Отсутствующее значение — `undefined`/`null`; пустые значения не хранятся в `custom`
+(кроме `false`/`0`/`''`, которые допустимы).
+
+### TrashBatch — запись корзины
+
+```ts
+interface TrashBatch {
+  id: string;
+  createdAt: number;
+  label: string;              // «3 вкладки», «Группа „Работа“», «Закрыты при применении»
+  originSessionId: string;
+  originSessionName: string;  // снимок имени на случай переименования/удаления
+  groups: TabGroup[];         // снимки групп (для группы с вкладками)
+  tabs: TabRecord[];          // снимки записей
+}
+```
+
+- Удаление выбранных вкладок → один пакет с `tabs` (и не входит `groups`).
+- Удаление группы → пакет с `groups: [group]` и всеми `tabs` этой группы.
+- Закрытие лишних реальных вкладок при Apply → пакет «Закрыты при применении» с записями,
+  созданными из live-вкладок (новые ID).
+- Восстановление удаляет пакет и возвращает сущности в `originSessionId` (сущности с теми же ID;
+  группы, если их уже нет; записи — в конец своих контейнеров; `updatedAt = now`).
+- Очистка корзины удаляет пакеты навсегда и пишет `Tombstone` на каждую сущность.
+
+### Tombstone — надгробие удаления
+
+```ts
+interface Tombstone {
+  id: string;                 // `${entityType}:${entityId}`
+  entityType: 'session' | 'group' | 'tab' | 'field';
+  entityId: string;
+  deletedAt: number;
+}
+```
+
+Нужны для будущего слияния импортов: не дают старой копии воскресить удалённую сущность.
+Создаются при очистке корзины (и при будущем удалении сессий/полей). При восстановлении
+сущности соответствующий tombstone удаляется.
+
+## 3.3. Модель порядка
+
+```
+Плоский порядок сессии:
+  1. Закреплённые записи (pinned = true, groupId = null) — по sortKey.
+  2. Верхнеуровневые элементы — по sortKey:
+       • одиночная запись (pinned = false, groupId = null), либо
+       • группа → все её записи (groupId = group.id) по их sortKey.
+```
+
+- `sortKey` записи на верхнем уровне и `sortKey` группы живут в одном пространстве ключей.
+- `sortKey` записи внутри группы — отдельное пространство ключей этой группы.
+- При переносе записи из группы на верхний уровень ей назначается ключ между соседями
+  верхнего уровня; при переносе в группу — ключ среди записей этой группы.
+- При закреплении запись покидает группу (`groupId = null`) и получает ключ в закреплённой зоне
+  (в конец зоны, если не указана позиция). При откреплении — ключ в конец верхнего уровня.
+- Пустые группы имеют `sortKey` верхнего уровня и отображаются в списке.
+- Функции ядра: `sortByKey`, `buildFlatOrder(tabs, groups)`, `keysBetween(prev, next, n)`,
+  `rebalanceKeys` (при необходимости).
+
+## 3.4. Инварианты
+
+1. `TabGroup.sessionId` и `TabRecord.sessionId` ссылаются на существующую сессию.
+2. `TabRecord.groupId` — либо `null`, либо id группы той же сессии.
+3. `pinned → groupId === null`.
+4. Внутри одного контейнера (закреплённая зона, верхний уровень, конкретная группа) `sortKey`
+   уникальны. Пустые строки запрещены.
+5. `TrashBatch.tabs/groups` — самодостаточные снимки; их `sessionId` не обязан существовать.
+6. `title` не пустой; `url` — строка.
+7. `ViewConfig.visibleFields` содержит только известные системные или существующие
+   пользовательские поля (неизвестные отфильтровываются при чтении/импорте).
+8. Одна активная сессия на устройство; `activeSessionId` либо `null`, либо id существующей сессии.
+9. Привязки runtime не ссылаются на несуществующие записи (чистятся при каждом сопоставлении).
+
+## 3.5. IndexedDB
+
+База: `wtabs`, версия 1.
+
+| Хранилище | keyPath | Индексы | Значение |
+|---|---|---|---|
+| `sessions` | `id` | — | `Session` |
+| `groups` | `id` | `bySession` → `sessionId` | `TabGroup` |
+| `tabs` | `id` | `bySession` → `sessionId` | `TabRecord` |
+| `fields` | `id` | — | `FieldDef` |
+| `trash` | `id` | — | `TrashBatch` |
+| `tombstones` | `id` | — | `Tombstone` |
+| `meta` | `key` | — | `{ key: string; value: unknown }` |
+
+Записи `meta`: `schemaVersion` (число, = 1), `initializedAt` (время первого запуска).
+Миграции: при открытии базы, если `meta.schemaVersion` меньше текущего, последовательно
+выполняются миграции в одной версии-транзакции; каждая миграция — чистая функция над объектами
+(тестируется фикстурами). Экспортный `schemaVersion` меняется независимо от версии IDB.
+
+## 3.6. Локальное состояние
+
+### `chrome.storage.local` (ключ `settings`, `activeSessionId`)
+
+```ts
+interface LocalSettings {
+  theme: 'light' | 'dark' | 'system';
+  uiKit: 'flat' | 'contrast';
+  sessionSwitchMode: 'ask' | 'save-and-switch' | 'switch-without-saving';
+  sessionDisplay: 'list' | 'tabs';
+  paneLayout: 1 | 2;
+  confirmApply: boolean;
+}
+const DEFAULT_SETTINGS: LocalSettings = {
+  theme: 'system',
+  uiKit: 'flat',
+  sessionSwitchMode: 'ask',
+  sessionDisplay: 'list',
+  paneLayout: 1,
+  confirmApply: true,
+};
+```
+
+### `chrome.storage.session` (ключ `runtime`)
+
+```ts
+interface RuntimeState {
+  managedWindowId: number | null;
+  bindings: Record<string, number>;        // recordId → native tab id
+  groupBindings: Record<string, number>;   // groupId → native group id
+  orphanBindings: Record<string, number>;  // recordId → native tab id для записей, удалённых в корзину,
+                                           // чьи реальные вкладки ещё открыты
+}
+```
+
+**`orphanBindings` (осиротевшие привязки).** Когда запись (или группа целиком) удаляется в
+корзину, её реальная вкладка остаётся открытой в браузере до ближайшего Apply. Привязка
+переносится из `bindings` в `orphanBindings`:
+
+- `Pull` игнорирует осиротевшие привязки: вкладка считается новой live-вкладкой и при Pull
+  создаётся новая запись (старая остаётся в корзине);
+- `Apply` закрывает осиротевшую вкладку, но **не** добавляет её повторно в корзину (снимок уже
+  там);
+- восстановление записи из корзины возвращает её в `bindings` (или сопоставляется заново по
+  URL) и удаляет из `orphanBindings`;
+- при закрытии вкладки браузером или переключении сессии осиротевшие привязки очищаются.
+
+### Снимок состояния для UI (`getSnapshot`)
+
+```ts
+interface SessionSummary extends Session { tabCount: number; }
+
+interface Snapshot {
+  activeSessionId: string | null;
+  sessions: SessionSummary[];
+  groups: TabGroup[];          // активной сессии
+  tabs: TabRecord[];           // активной сессии
+  fields: FieldDef[];          // пользовательские поля (глобальные)
+  trash: TrashBatch[];
+  live: LiveTab[];             // управляемое окно (без служебных вкладок)
+  newLive: LiveTab[];          // live-вкладки без пары в базе (баннер «Новые вкладки»)
+  missingIds: string[];        // id записей активной сессии, отсутствующих в браузере
+  diff: DiffSummary;
+  settings: LocalSettings;
+  activeView: ViewConfig | null;
+}
+```
+
+UI сам строит `view` из `activeView`; локальные временные переключатели (например, поиск)
+живут в сторе и не сохраняются.
+
+## 3.7. Формат экспорта / импорта
+
+```json
+{
+  "format": "wtabs-backup",
+  "schemaVersion": 1,
+  "exportedAt": 1790000000000,
+  "appVersion": "0.1.0",
+  "data": {
+    "sessions": [],
+    "groups": [],
+    "tabs": [],
+    "fields": [],
+    "trash": [],
+    "tombstones": []
+  }
+}
+```
+
+- Имя файла: `wtabs-backup-YYYY-MM-DD_HHMM.json` (время — чтобы копии за один день не
+  перезаписывали друг друга).
+- В `data` только синхронизируемые хранилища; `activeSessionId`, настройки, runtime — нет.
+- Favicon — как есть (строка URL); тяжёлые data-URL не генерируются намеренно.
+- Импорт, режим **replace** (MVP):
+  1. Прочитать файл (лимит 50 МБ), распарсить JSON; ошибка → `IMPORT_INVALID`.
+  2. Проверить `format === 'wtabs-backup'`, `schemaVersion` (не выше поддерживаемой) → иначе
+     `IMPORT_VERSION`.
+  3. Нормализовать и провалидировать сущности: обязательные поля, типы, допустимые значения;
+     отбросить записи с отсутствующими ссылками (запись без сессии, группа чужой сессии и т.п.),
+     посчитать `skipped`.
+  4. В одной readwrite-транзакции очистить `sessions/groups/tabs/fields/trash/tombstones` и
+     записать импортированные.
+  5. Сбросить runtime-привязки; `activeSessionId` = текущая, если она есть в новом наборе,
+     иначе первая сессия или `null`.
+  6. Вернуть `{ sessions, tabs, groups, fields, trash, skipped }`.
+- Экспорт: `getSnapshot`-независимый: читает все хранилища IDB, формирует JSON, UI скачивает
+  через Blob + `<a download>`.
+- Импорт, режим **merge** (v0.3, проектируется сейчас):
+  - объединение по `id`; для сущностей с `updatedAt` побеждает запись с большим `updatedAt`
+    (при равенстве — локальная);
+  - сущность, для которой есть tombstone с `deletedAt ≥ updatedAt`, не импортируется
+    (и локальная удаляется);
+  - группы/записи, ссылающиеся на отсутствующие сессии, отбрасываются;
+  - `trash` объединяется по `id` (побеждает новая `createdAt`), пустые/поглощённые пакеты
+    убираются после проверки tombstone;
+  - в конце — отчёт о конфликтах (сколько записей взято из файла, сколько локальных сохранено).

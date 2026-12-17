@@ -1,0 +1,253 @@
+// Чистые функции вывода для UI: дерево панели, фильтрация поиском, колонки расширенного вида.
+// Не обращаются к браузеру и хранилищу — только преобразуют Snapshot.
+
+import { SYSTEM_FIELDS, formatFieldValue } from '../core/fields';
+import { sortByKey } from '../core/order';
+import type {
+  FieldDef,
+  FieldType,
+  SelectOption,
+  Snapshot,
+  TabGroup,
+  TabRecord,
+  ViewConfig,
+} from '../core/types';
+
+export type PaneItem =
+  | { kind: 'section'; key: string; label: string; count: number }
+  | { kind: 'group'; key: string; group: TabGroup; count: number }
+  | { kind: 'tab'; key: string; tab: TabRecord; missing: boolean; inGroup: boolean }
+  | { kind: 'group-empty'; key: string; groupId: string };
+
+export interface PaneModel {
+  items: PaneItem[];
+  /** id видимых записей в порядке отображения (для Shift-диапазона, рамки, Ctrl+A). */
+  visibleIds: string[];
+  groupsById: Map<string, TabGroup>;
+  total: number;
+  shown: number;
+  pinnedCount: number;
+  hasQuery: boolean;
+}
+
+function buildHaystack(tab: TabRecord, groupName: string | null, fields: readonly FieldDef[]): string {
+  const parts: string[] = [tab.title, tab.originalTitle, tab.url, groupName ?? ''];
+  const known = new Set(fields.map((f) => f.id));
+  for (const field of fields) {
+    const value = tab.custom[field.id];
+    if (value === undefined) continue;
+    parts.push(field.name, formatFieldValue(value, field.type, field.options));
+  }
+  for (const [key, value] of Object.entries(tab.custom)) {
+    if (known.has(key)) continue;
+    parts.push(formatFieldValue(value, 'text'));
+  }
+  return parts.join('\n').toLowerCase();
+}
+
+type TopEntry =
+  | { kind: 'tab'; sortKey: string; tie: string; tab: TabRecord }
+  | { kind: 'group'; sortKey: string; tie: string; group: TabGroup; children: TabRecord[] };
+
+/**
+ * Строит модель панели: секция «Закреплённые», затем верхнеуровневые записи и группы по sortKey
+ * (тот же порядок, что в buildFlatOrder ядра). Поиск фильтрует записи по названию, URL, группе
+ * и значениям пользовательских полей; найденные группы показываются развёрнутыми.
+ */
+export function buildPaneModel(
+  snapshot: Pick<Snapshot, 'tabs' | 'groups' | 'fields' | 'missingIds'>,
+  search: string,
+): PaneModel {
+  const { tabs, groups, fields } = snapshot;
+  const query = search.trim().toLowerCase();
+  const hasQuery = query.length > 0;
+  const groupsById = new Map(groups.map((g) => [g.id, g]));
+  const missingIds = new Set(snapshot.missingIds);
+
+  const matches = new Map<string, boolean>();
+  const isMatch = (tab: TabRecord): boolean => {
+    if (!hasQuery) return true;
+    const cached = matches.get(tab.id);
+    if (cached !== undefined) return cached;
+    const groupName = tab.groupId ? (groupsById.get(tab.groupId)?.name ?? null) : null;
+    const ok = buildHaystack(tab, groupName, fields).includes(query);
+    matches.set(tab.id, ok);
+    return ok;
+  };
+
+  const items: PaneItem[] = [];
+  const visibleIds: string[] = [];
+  const missingOf = (tab: TabRecord): boolean => missingIds.has(tab.id) || false;
+
+  const pinned = sortByKey(tabs.filter((t) => t.pinned)).filter(isMatch);
+  if (pinned.length > 0) {
+    items.push({ kind: 'section', key: 'section:pinned', label: 'pinned', count: pinned.length });
+    for (const tab of pinned) {
+      items.push({ kind: 'tab', key: `tab:${tab.id}`, tab, missing: missingOf(tab), inGroup: false });
+      visibleIds.push(tab.id);
+    }
+  }
+
+  const unpinned = tabs.filter((t) => !t.pinned);
+  const top: TopEntry[] = [];
+  for (const tab of unpinned) {
+    if (tab.groupId === null || !groupsById.has(tab.groupId)) {
+      top.push({ kind: 'tab', sortKey: tab.sortKey, tie: `t:${tab.id}`, tab });
+    }
+  }
+  for (const group of groups) {
+    const children = sortByKey(unpinned.filter((t) => t.groupId === group.id));
+    top.push({ kind: 'group', sortKey: group.sortKey, tie: `g:${group.id}`, group, children });
+  }
+  top.sort((a, b) => {
+    if (a.sortKey !== b.sortKey) return a.sortKey < b.sortKey ? -1 : 1;
+    return a.tie < b.tie ? -1 : a.tie > b.tie ? 1 : 0;
+  });
+
+  for (const entry of top) {
+    if (entry.kind === 'tab') {
+      if (!isMatch(entry.tab)) continue;
+      items.push({ kind: 'tab', key: `tab:${entry.tab.id}`, tab: entry.tab, missing: missingOf(entry.tab), inGroup: false });
+      visibleIds.push(entry.tab.id);
+      continue;
+    }
+    const filtered = entry.children.filter(isMatch);
+    if (hasQuery && filtered.length === 0) continue;
+    const showChildren = hasQuery || !entry.group.collapsed;
+    items.push({ kind: 'group', key: `group:${entry.group.id}`, group: entry.group, count: filtered.length });
+    if (showChildren) {
+      if (filtered.length === 0) {
+        items.push({ kind: 'group-empty', key: `group-empty:${entry.group.id}`, groupId: entry.group.id });
+      } else {
+        for (const tab of filtered) {
+          items.push({ kind: 'tab', key: `tab:${tab.id}`, tab, missing: missingOf(tab), inGroup: true });
+          visibleIds.push(tab.id);
+        }
+      }
+    }
+  }
+
+  return {
+    items,
+    visibleIds,
+    groupsById,
+    total: tabs.length,
+    shown: visibleIds.length,
+    pinnedCount: pinned.length,
+    hasQuery,
+  };
+}
+
+// ---------- Расширенный вид: колонки ----------
+
+export interface ColumnDef {
+  id: string;
+  name: string;
+  type: FieldType;
+  width: number;
+  options?: readonly SelectOption[];
+}
+
+export function defaultFieldWidth(fieldId: string, type: FieldType): number {
+  switch (fieldId) {
+    case 'sys.title':
+      return 280;
+    case 'sys.url':
+      return 320;
+    case 'sys.group':
+      return 140;
+    case 'sys.pinned':
+    case 'sys.favorite':
+    case 'sys.read':
+      return 76;
+    case 'sys.createdAt':
+      return 120;
+    default:
+      return type === 'checkbox' ? 76 : type === 'date' ? 120 : 160;
+  }
+}
+
+/** Колонки расширенного вида: название всегда первое, затем visibleFields в заданном порядке. */
+export function buildColumns(view: ViewConfig | null, fields: readonly FieldDef[]): ColumnDef[] {
+  const titleSys = SYSTEM_FIELDS.find((f) => f.id === 'sys.title')!;
+  const titleWidth = view?.fieldWidths['sys.title'] ?? defaultFieldWidth('sys.title', 'text');
+  const columns: ColumnDef[] = [{ id: 'sys.title', name: titleSys.name, type: 'text', width: titleWidth }];
+  const visible = view?.visibleFields ?? [];
+  for (const id of visible) {
+    if (id === 'sys.title') continue;
+    const width = view?.fieldWidths[id];
+    const sys = SYSTEM_FIELDS.find((f) => f.id === id);
+    if (sys) {
+      columns.push({
+        id: sys.id,
+        name: sys.name,
+        type: sys.type,
+        width: typeof width === 'number' && width > 0 ? width : defaultFieldWidth(sys.id, sys.type),
+      });
+      continue;
+    }
+    const def = fields.find((f) => f.id === id);
+    if (!def) continue;
+    columns.push({
+      id: def.id,
+      name: def.name,
+      type: def.type,
+      width: typeof width === 'number' && width > 0 ? width : defaultFieldWidth(def.id, def.type),
+      options: def.options,
+    });
+  }
+  return columns;
+}
+
+/** Значение ячейки расширенного вида (для системных и пользовательских полей). */
+export function cellValue(
+  tab: TabRecord,
+  column: ColumnDef,
+  groupsById: ReadonlyMap<string, TabGroup>,
+): string {
+  switch (column.id) {
+    case 'sys.title':
+      return tab.title;
+    case 'sys.url':
+      return tab.url;
+    case 'sys.group':
+      return tab.groupId ? (groupsById.get(tab.groupId)?.name ?? '—') : '—';
+    case 'sys.pinned':
+      return tab.pinned ? 'Да' : 'Нет';
+    case 'sys.favorite':
+      return tab.favorite ? 'Да' : 'Нет';
+    case 'sys.read':
+      return tab.read ? 'Да' : 'Нет';
+    case 'sys.createdAt':
+      return formatFieldValue(tab.createdAt, 'date');
+    default:
+      return formatFieldValue(tab.custom[column.id], column.type, column.options);
+  }
+}
+
+/** Короткая подпись URL для строки под названием: без протокола, обрезанная. */
+export function prettyUrl(url: string, maxLength = 90): string {
+  if (!url) return '';
+  const short = url.replace(/^https?:\/\//i, '').replace(/^www\./i, '');
+  return short.length > maxLength ? `${short.slice(0, maxLength - 1)}…` : short;
+}
+
+/** Первая буква для заглушки favicon. */
+export function faviconLetter(tab: Pick<TabRecord, 'url' | 'title'>): string {
+  try {
+    const host = new URL(tab.url).hostname.replace(/^www\./, '');
+    if (host) return host.charAt(0).toUpperCase();
+  } catch {
+    // ignore
+  }
+  const title = tab.title.trim();
+  return title ? title.charAt(0).toUpperCase() : '•';
+}
+
+/** Стабильный цвет заглушки favicon по домену (индекс палитры 0..5). */
+export function faviconHue(tab: Pick<TabRecord, 'url' | 'title'>): number {
+  const source = tab.url || tab.title;
+  let hash = 0;
+  for (let i = 0; i < source.length; i += 1) hash = (hash * 31 + source.charCodeAt(i)) | 0;
+  return Math.abs(hash) % 6;
+}

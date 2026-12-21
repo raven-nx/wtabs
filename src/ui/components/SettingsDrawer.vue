@@ -163,7 +163,7 @@ async function onFileChange(event: Event): Promise<void> {
         </section>
 
         <section class="section about">
-          <div class="about-version">{{ t.versionPrefix }} {{ APP_VERSION }}</div>
+          <div class="about-version">v{{ APP_VERSION }}</div>
           <div class="hint wt-muted">{{ t.storageNote }}</div>
         </section>
       </div>
@@ -284,6 +284,8 @@ async function onFileChange(event: Event): Promise<void> {
 }
 
 .about-version {
-  font-weight: 600;
+  font-size: var(--wt-font-size-xs);
+  font-weight: 500;
+  color: var(--wt-muted);
 }
 </style>

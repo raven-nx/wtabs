@@ -52,6 +52,7 @@ export function createDefaultView(): ViewConfig {
     visibleFields: [...DEFAULT_VISIBLE_FIELDS],
     fieldWidths: {},
     sort: null,
+    pinnedCollapsed: false,
   };
 }
 

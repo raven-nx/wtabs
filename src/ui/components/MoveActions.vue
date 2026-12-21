@@ -1,20 +1,60 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { MoveDirection, MovePosition } from '../../core/move';
-import { state } from '../store';
+import type { TabGroup, TabRecord } from '../../core/types';
+import { pane, state } from '../store';
 import * as store from '../store';
 import { t } from '../texts';
 
 const props = defineProps<{
   ids: string[];
+  /** Вкладка, по которой открыто контекстное меню (для категории «Группа»). */
+  contextTabId?: string | null;
 }>();
 
 const emit = defineEmits<{
   (e: 'done'): void;
 }>();
 
-const groups = computed(() => state.snapshot?.groups ?? []);
 const disabled = computed(() => props.ids.length === 0);
+const snap = computed(() => state.snapshot);
+const tabsById = computed(
+  () => new Map((snap.value?.tabs ?? []).map((tab) => [tab.id, tab] as const)),
+);
+
+const referenceTab = computed<TabRecord | null>(() => {
+  if (!snap.value) return null;
+  if (props.contextTabId) {
+    const tab = tabsById.value.get(props.contextTabId);
+    if (tab) return tab;
+  }
+  const wanted = new Set(props.ids);
+  for (const id of pane.value.visibleIds) {
+    if (!wanted.has(id)) continue;
+    const tab = tabsById.value.get(id);
+    if (tab) return tab;
+  }
+  for (const id of props.ids) {
+    const tab = tabsById.value.get(id);
+    if (tab) return tab;
+  }
+  return null;
+});
+
+const currentGroup = computed<TabGroup | null>(() => {
+  const tab = referenceTab.value;
+  if (!tab || tab.pinned || !tab.groupId) return null;
+  return snap.value?.groups.find((group) => group.id === tab.groupId) ?? null;
+});
+
+const sameGroupIds = computed(() => {
+  const group = currentGroup.value;
+  if (!group) return [];
+  return props.ids.filter((id) => {
+    const tab = tabsById.value.get(id);
+    return Boolean(tab && !tab.pinned && tab.groupId === group.id);
+  });
+});
 
 function run(request: Parameters<typeof store.moveTabs>[0]): void {
   if (props.ids.length === 0) return;
@@ -26,65 +66,67 @@ function relative(direction: MoveDirection): void {
   run({ kind: 'relative', ids: props.ids, direction });
 }
 
-function toTop(position: MovePosition): void {
-  run({ kind: 'top', ids: props.ids, position });
+function groupRelative(direction: MoveDirection): void {
+  const ids = sameGroupIds.value;
+  if (ids.length === 0) return;
+  run({ kind: 'relative', ids, direction });
 }
 
-function toPinned(): void {
-  run({ kind: 'pinned', ids: props.ids, position: 'end' });
-}
-
-function toGroup(groupId: string): void {
-  run({ kind: 'group', ids: props.ids, groupId, position: 'end' });
+function toPinned(position: MovePosition = 'end'): void {
+  run({ kind: 'pinned', ids: props.ids, position });
 }
 </script>
 
 <template>
   <div class="move-actions">
     <div class="move-grid">
-      <button type="button" class="move-btn" :disabled="disabled" @click="relative('up')">
-        ↑ {{ t.moveUp }}
-      </button>
-      <button type="button" class="move-btn" :disabled="disabled" @click="relative('down')">
-        ↓ {{ t.moveDown }}
-      </button>
       <button type="button" class="move-btn" :disabled="disabled" @click="relative('start')">
         ⤒ {{ t.moveStart }}
       </button>
       <button type="button" class="move-btn" :disabled="disabled" @click="relative('end')">
         ⤓ {{ t.moveEnd }}
       </button>
+      <button type="button" class="move-btn" :disabled="disabled" @click="relative('up')">
+        ↑ {{ t.moveUp }}
+      </button>
+      <button type="button" class="move-btn" :disabled="disabled" @click="relative('down')">
+        ↓ {{ t.moveDown }}
+      </button>
     </div>
+
+    <template v-if="currentGroup">
+      <div class="move-title move-group-title">
+        <span class="group-chip" :data-color="currentGroup.color" aria-hidden="true"></span>
+        <span class="move-group-label">{{ t.moveGroup }}: {{ currentGroup.name }}</span>
+      </div>
+      <div class="move-grid">
+        <button
+          type="button"
+          class="move-btn"
+          :disabled="disabled || sameGroupIds.length === 0"
+          :title="`${t.moveStart}: ${currentGroup.name}`"
+          @click="groupRelative('start')"
+        >
+          ⤒ {{ t.moveStart }}
+        </button>
+        <button
+          type="button"
+          class="move-btn"
+          :disabled="disabled || sameGroupIds.length === 0"
+          :title="`${t.moveEnd}: ${currentGroup.name}`"
+          @click="groupRelative('end')"
+        >
+          ⤓ {{ t.moveEnd }}
+        </button>
+      </div>
+    </template>
 
     <div class="move-title">{{ t.moveContainer }}</div>
     <div class="move-col">
-      <button type="button" class="move-btn" :disabled="disabled" @click="toPinned">
+      <button type="button" class="move-btn" :disabled="disabled" @click="toPinned()">
         📌 {{ t.moveToPinned }}
       </button>
-      <button type="button" class="move-btn" :disabled="disabled" @click="toTop('start')">
-        {{ t.moveToTopStart }}
-      </button>
-      <button type="button" class="move-btn" :disabled="disabled" @click="toTop('end')">
-        {{ t.moveToTopEnd }}
-      </button>
     </div>
-
-    <div class="move-title">{{ t.moveToGroup }}</div>
-    <div v-if="groups.length > 0" class="move-col">
-      <button
-        v-for="group in groups"
-        :key="group.id"
-        type="button"
-        class="move-btn move-group-btn"
-        :disabled="disabled"
-        :title="`${t.moveToGroupHint}: ${group.name}`"
-        @click="toGroup(group.id)"
-      >
-        <span class="group-chip" :data-color="group.color" aria-hidden="true"></span>
-        <span class="move-group-name">{{ group.name }}</span>
-      </button>
-    </div>
-    <div v-else class="move-empty wt-muted">{{ t.moveGroupsEmpty }}</div>
   </div>
 </template>
 
@@ -116,6 +158,22 @@ function toGroup(groupId: string): void {
   text-transform: uppercase;
 }
 
+.move-group-title {
+  display: flex;
+  align-items: center;
+  gap: var(--wt-sp-2);
+  min-width: 0;
+  text-transform: none;
+  font-size: var(--wt-font-size-sm);
+  letter-spacing: normal;
+}
+
+.move-group-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .move-btn {
   display: inline-flex;
   align-items: center;
@@ -140,19 +198,6 @@ function toGroup(groupId: string): void {
 .move-btn:disabled {
   opacity: 0.45;
   cursor: default;
-}
-
-.move-group-btn {
-  min-width: 0;
-}
-
-.move-group-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.move-empty {
-  font-size: var(--wt-font-size-sm);
 }
 
 .group-chip {

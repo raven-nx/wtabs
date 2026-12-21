@@ -20,6 +20,16 @@ function open(): void {
 
 <template>
   <div class="row-actions" @click.stop @dblclick.stop>
+    <span class="drag-handle" :title="t.dragHandleHint" aria-hidden="true">
+      <svg class="row-svg" viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+        <circle cx="5.5" cy="4" r="1.2" />
+        <circle cx="10.5" cy="4" r="1.2" />
+        <circle cx="5.5" cy="8" r="1.2" />
+        <circle cx="10.5" cy="8" r="1.2" />
+        <circle cx="5.5" cy="12" r="1.2" />
+        <circle cx="10.5" cy="12" r="1.2" />
+      </svg>
+    </span>
     <span v-if="missing" class="missing-dot" :title="t.missingHint" :aria-label="t.missingHint">○</span>
     <span v-else class="missing-slot" aria-hidden="true"></span>
     <button
@@ -140,6 +150,19 @@ function open(): void {
   gap: var(--wt-sp-1);
   flex: none;
   width: var(--wt-row-actions-w);
+}
+
+.drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--wt-row-action);
+  height: var(--wt-row-action);
+  color: var(--wt-muted);
+  opacity: 0;
+  cursor: grab;
+  line-height: 1;
 }
 
 .missing-slot,

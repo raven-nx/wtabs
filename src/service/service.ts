@@ -104,7 +104,7 @@ function normalizeView(raw: unknown): ViewConfig {
       sort = { fieldId: s.fieldId, direction: s.direction };
     }
   }
-  return { mode, urlDisplay, visibleFields, fieldWidths, sort };
+  return { mode, urlDisplay, visibleFields, fieldWidths, sort, pinnedCollapsed: src.pinnedCollapsed === true };
 }
 
 function isNonEmptyString(value: unknown): value is string {
@@ -1172,7 +1172,7 @@ export class WTabsService {
     const session = await this.getActiveSession();
     if (!session) throw new ServiceError('NO_ACTIVE_SESSION', 'Нет активной сессии');
     const allowed: Record<string, unknown> = {};
-    for (const key of ['mode', 'urlDisplay', 'visibleFields', 'fieldWidths', 'sort']) {
+    for (const key of ['mode', 'urlDisplay', 'visibleFields', 'fieldWidths', 'sort', 'pinnedCollapsed']) {
       if (key in patch) allowed[key] = patch[key];
     }
     const view = normalizeView({ ...session.view, ...allowed });
@@ -1222,6 +1222,7 @@ export class WTabsService {
         repo.getTabsBySession(activeSession.id),
         repo.getGroupsBySession(activeSession.id),
       ]);
+      groups = sortByKey(groups);
     }
 
     let live: LiveTab[] = [];

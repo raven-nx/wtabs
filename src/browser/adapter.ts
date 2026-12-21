@@ -33,6 +33,8 @@ export interface BrowserAdapter {
   updateTab(nativeId: number, patch: { url?: string; pinned?: boolean }): Promise<void>;
   removeTabs(nativeIds: number[]): Promise<void>;
   moveTab(nativeId: number, index: number): Promise<void>;
+  /** Сделать существующую вкладку активной и сфокусировать её окно. */
+  activateTab(nativeId: number): Promise<void>;
   ungroupTabs(nativeIds: number[]): Promise<void>;
   groupTabs(input: GroupTabsInput): Promise<number>;
   /** Подписка на любые изменения вкладок/групп. Возвращает функцию отписки. */
@@ -161,6 +163,17 @@ export class ChromiumAdapter implements BrowserAdapter {
 
   async moveTab(nativeId: number, index: number): Promise<void> {
     await browser.tabs.move(nativeId, { index });
+  }
+
+  async activateTab(nativeId: number): Promise<void> {
+    const tab = (await browser.tabs.update(nativeId, { active: true })) as AnyTab | undefined;
+    const windowId = typeof tab?.windowId === 'number' ? tab.windowId : undefined;
+    if (windowId === undefined) return;
+    try {
+      await browser.windows.update(windowId, { focused: true });
+    } catch (error) {
+      console.warn('WTabs: не удалось сфокусировать окно вкладки', windowId, error);
+    }
   }
 
   async ungroupTabs(nativeIds: number[]): Promise<void> {

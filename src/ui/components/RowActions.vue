@@ -23,6 +23,31 @@ function open(): void {
     <span v-if="missing" class="missing-dot" :title="t.missingHint" :aria-label="t.missingHint">○</span>
     <span v-else class="missing-slot" aria-hidden="true"></span>
     <button
+      v-if="!missing"
+      type="button"
+      class="row-btn btn-switch"
+      :title="t.switchToTabHint"
+      :aria-label="t.switchToTabHint"
+      @click="store.activateRecord(tab.id)"
+    >
+      <svg
+        class="row-svg"
+        viewBox="0 0 16 16"
+        width="14"
+        height="14"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M6.5 3.5h-3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3" />
+        <path d="M9.5 2.5h4v4" />
+        <path d="M13.5 2.5 7.5 8.5" />
+      </svg>
+    </button>
+    <button
       type="button"
       class="row-btn btn-open"
       :title="t.openHint"
@@ -41,9 +66,9 @@ function open(): void {
         stroke-linejoin="round"
         aria-hidden="true"
       >
-        <path d="M6.5 3.5h-3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3" />
-        <path d="M9.5 2.5h4v4" />
-        <path d="M13.5 2.5 7.5 8.5" />
+        <rect x="2.5" y="3.5" width="11" height="9.5" rx="1" />
+        <path d="M8 5.6v5.2" />
+        <path d="M5.4 8.2h5.2" />
       </svg>
     </button>
     <button
@@ -102,7 +127,7 @@ function open(): void {
       :aria-label="t.deleteTabHint"
       @click="store.deleteTabs([tab.id])"
     >
-      🗑
+      <span class="btn-cross" aria-hidden="true">×</span>
     </button>
   </div>
 </template>
@@ -175,6 +200,11 @@ function open(): void {
 .row-svg {
   display: block;
   flex: none;
+}
+
+.btn-cross {
+  font-size: calc(var(--wt-font-size-lg) + 2px);
+  line-height: 1;
 }
 
 .btn-delete:hover {

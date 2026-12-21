@@ -2,12 +2,14 @@
 // См. docs/02-architecture.md §2.4 и docs/05-ui-spec.md.
 
 import { computed, reactive } from 'vue';
+import type { MoveDirection, MovePosition, MoveRequest } from '../core/move';
 import type {
   ApplyReport,
   CaptureReport,
   ExportFile,
   ImportReport,
   LocalSettings,
+  MoveReport,
   Session,
   SessionSummary,
   SessionSwitchResult,
@@ -19,6 +21,7 @@ import type {
 import {
   clearSelection as clearSelectionState,
   clickSelect,
+  invertSelection as invertSelectionState,
   selectAll,
 } from '../core/selection';
 import type { ClickModifiers } from '../core/selection';
@@ -462,6 +465,56 @@ export async function openRecord(id: string): Promise<void> {
   }
 }
 
+export async function activateRecord(id: string): Promise<void> {
+  try {
+    await rpc.call('activateRecord', { id });
+    await refreshSnapshot();
+  } catch (error) {
+    toast('error', errorText(error));
+  }
+}
+
+// ---------- Перемещение ----------
+
+export async function moveTabs(request: MoveRequest): Promise<void> {
+  if (request.ids.length === 0) return;
+  try {
+    const report = await rpc.call<MoveReport>('moveTabs', { request });
+    await refreshSnapshot();
+    if (report.reason) {
+      toast('info', report.reason);
+    } else if (report.skipped > 0) {
+      toast('info', `Перемещено записей: ${report.moved}. Пропущено: ${report.skipped}.`);
+    }
+  } catch (error) {
+    toast('error', errorText(error));
+  }
+}
+
+export function moveSelected(direction: MoveDirection): void {
+  const ids = selectedInOrder().map((tab) => tab.id);
+  if (ids.length === 0) return;
+  void moveTabs({ kind: 'relative', ids, direction });
+}
+
+export function moveSelectedToGroup(groupId: string | null, position: MovePosition = 'end'): void {
+  const ids = selectedInOrder().map((tab) => tab.id);
+  if (ids.length === 0) return;
+  void moveTabs({ kind: 'group', ids, groupId, position });
+}
+
+export function moveSelectedToTop(position: MovePosition): void {
+  const ids = selectedInOrder().map((tab) => tab.id);
+  if (ids.length === 0) return;
+  void moveTabs({ kind: 'top', ids, position });
+}
+
+export function moveSelectedToPinned(position: MovePosition): void {
+  const ids = selectedInOrder().map((tab) => tab.id);
+  if (ids.length === 0) return;
+  void moveTabs({ kind: 'pinned', ids, position });
+}
+
 function legacyCopy(text: string): void {
   const area = document.createElement('textarea');
   area.value = text;
@@ -756,6 +809,12 @@ export function selectAllVisible(): void {
 
 export function clearSelection(): void {
   const next = clearSelectionState();
+  state.selected = next.selected;
+  state.anchorId = next.anchorId;
+}
+
+export function invertSelection(): void {
+  const next = invertSelectionState(new Set(state.selected), pane.value.visibleIds);
   state.selected = next.selected;
   state.anchorId = next.anchorId;
 }

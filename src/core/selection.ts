@@ -66,6 +66,18 @@ export function clearSelection(): SelectionState {
   return { selected: new Set(), anchorId: null };
 }
 
+/** Инвертировать выделение среди видимых записей: скрытые фильтром сбрасываются. */
+export function invertSelection(
+  current: ReadonlySet<string>,
+  visibleOrder: readonly string[],
+): SelectionState {
+  const selected = new Set<string>();
+  for (const id of visibleOrder) {
+    if (!current.has(id)) selected.add(id);
+  }
+  return { selected, anchorId: null };
+}
+
 export function rectsIntersect(a: Rect, b: Rect): boolean {
   return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 }

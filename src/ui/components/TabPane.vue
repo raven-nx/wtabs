@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { isMarqueeTooSmall, marqueeSelect, normalizeRect } from '../../core/selection';
 import type { Rect } from '../../core/selection';
 import { GROUP_COLORS } from '../../core/types';
@@ -25,6 +25,8 @@ import {
   titleTooltip,
 } from '../texts';
 import RowActions from './RowActions.vue';
+import MoveActions from './MoveActions.vue';
+import TabContextMenu from './TabContextMenu.vue';
 
 const paneEl = ref<HTMLElement | null>(null);
 const listEl = ref<ListEl | null>(null);
@@ -36,6 +38,22 @@ const editValue = ref('');
 const editGroupValue = ref('');
 const marquee = ref<{ left: number; top: number; width: number; height: number } | null>(null);
 let marqueeCleanup: (() => void) | null = null;
+const movePopoverOpen = ref(false);
+const contextMenu = ref<{ x: number; y: number; tabId: string; ids: string[] } | null>(null);
+const contextMenuData = computed(() => {
+  const menu = contextMenu.value;
+  if (!menu) return null;
+  const snap = state.snapshot;
+  const tab = snap?.tabs.find((item) => item.id === menu.tabId);
+  if (!tab) return null;
+  return {
+    x: menu.x,
+    y: menu.y,
+    tab,
+    ids: menu.ids,
+    missing: snap?.missingIds.includes(tab.id) ?? false,
+  };
+});
 
 const model = computed(() => pane.value);
 const active = computed(() => store.activeSession());
@@ -88,6 +106,246 @@ function onRowClick(event: MouseEvent, tab: TabRecord): void {
   colorPickerGroupId.value = null;
   store.selectTab(tab.id, { ctrl: event.ctrlKey || event.metaKey, shift: event.shiftKey });
   paneEl.value?.focus({ preventScroll: true });
+}
+
+// ---------- Контекстное меню и всплывающее перемещение ----------
+
+function toggleMovePopover(): void {
+  contextMenu.value = null;
+  movePopoverOpen.value = !movePopoverOpen.value;
+}
+
+function onRowContextMenu(event: MouseEvent, tab: TabRecord): void {
+  event.preventDefault();
+  movePopoverOpen.value = false;
+  if (!state.selected.has(tab.id)) {
+    store.selectTab(tab.id);
+  }
+  const ids = store.selectedInOrder().map((item) => item.id);
+  contextMenu.value = {
+    x: event.clientX,
+    y: event.clientY,
+    tabId: tab.id,
+    ids: ids.length > 0 ? ids : [tab.id],
+  };
+}
+
+function onContextRename(tab: TabRecord): void {
+  beginTabEdit(tab);
+}
+
+function closeTransient(): void {
+  contextMenu.value = null;
+  movePopoverOpen.value = false;
+}
+
+function onWindowMouseDown(event: MouseEvent): void {
+  const target = event.target as HTMLElement | null;
+  if (movePopoverOpen.value && !target?.closest('.sel-move')) movePopoverOpen.value = false;
+  if (contextMenu.value && !target?.closest('.ctx-menu')) contextMenu.value = null;
+}
+
+function onWindowKeyDown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape') return;
+  if (contextMenu.value || movePopoverOpen.value) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    closeTransient();
+  }
+}
+
+watch(selectedIds, (ids) => {
+  if (ids.length === 0) movePopoverOpen.value = false;
+});
+
+// ---------- Drag & drop ----------
+
+type DropTarget =
+  | { kind: 'before' | 'after'; anchorId: string }
+  | { kind: 'group'; groupId: string }
+  | { kind: 'top-end' };
+
+const dragIds = ref<string[]>([]);
+const dropTarget = ref<DropTarget | null>(null);
+let dragBlocked = false;
+
+function tabPinned(id: string): boolean {
+  return state.snapshot?.tabs.find((tab) => tab.id === id)?.pinned ?? false;
+}
+
+const dropTargetValid = computed(() => {
+  const target = dropTarget.value;
+  const ids = dragIds.value;
+  if (!target || ids.length === 0) return false;
+  const pinned = ids.map(tabPinned);
+  if (target.kind === 'group' || target.kind === 'top-end') {
+    return pinned.some((value) => !value);
+  }
+  const anchorPinned = tabPinned(target.anchorId);
+  return anchorPinned ? pinned.some((value) => value) : pinned.some((value) => !value);
+});
+
+function clearDragState(): void {
+  dragIds.value = [];
+  dropTarget.value = null;
+}
+
+function onRowMouseDown(event: MouseEvent): void {
+  const target = event.target as HTMLElement | null;
+  dragBlocked = Boolean(target?.closest('button, input, a, select, textarea'));
+}
+
+function onRowDragStart(event: DragEvent, tab: TabRecord): void {
+  if (dragBlocked) {
+    dragBlocked = false;
+    event.preventDefault();
+    return;
+  }
+  if (!state.selected.has(tab.id)) {
+    store.selectTab(tab.id);
+  }
+  const ids = state.selected.has(tab.id)
+    ? store.selectedInOrder().map((item) => item.id)
+    : [tab.id];
+  dragIds.value = ids.length > 0 ? ids : [tab.id];
+  dropTarget.value = null;
+  closeTransient();
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', tab.id);
+  }
+}
+
+function onRowDragEnd(): void {
+  dragBlocked = false;
+  clearDragState();
+}
+
+function onRowDragOver(event: DragEvent, tab: TabRecord): void {
+  if (dragIds.value.length === 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (dragIds.value.includes(tab.id)) {
+    dropTarget.value = null;
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
+    return;
+  }
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  const before = event.clientY < rect.top + rect.height / 2;
+  dropTarget.value = { kind: before ? 'before' : 'after', anchorId: tab.id };
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = dropTargetValid.value ? 'move' : 'none';
+  }
+}
+
+function onRowDragLeave(event: DragEvent, tab: TabRecord): void {
+  const target = dropTarget.value;
+  if (!target || (target.kind !== 'before' && target.kind !== 'after') || target.anchorId !== tab.id) {
+    return;
+  }
+  const related = event.relatedTarget as Node | null;
+  const current = event.currentTarget as HTMLElement;
+  if (related && current.contains(related)) return;
+  dropTarget.value = null;
+}
+
+function onRowDrop(event: DragEvent, tab: TabRecord): void {
+  event.preventDefault();
+  event.stopPropagation();
+  const target = dropTarget.value;
+  const valid = dropTargetValid.value;
+  const ids = [...dragIds.value];
+  clearDragState();
+  if (!valid || !target || (target.kind !== 'before' && target.kind !== 'after')) return;
+  if (target.anchorId !== tab.id || ids.length === 0) return;
+  void store.moveTabs({ kind: target.kind, ids, anchorId: tab.id });
+}
+
+function onGroupDragOver(event: DragEvent, group: TabGroup): void {
+  if (dragIds.value.length === 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  dropTarget.value = { kind: 'group', groupId: group.id };
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = dropTargetValid.value ? 'move' : 'none';
+  }
+}
+
+function onGroupDragLeave(event: DragEvent, group: TabGroup): void {
+  const target = dropTarget.value;
+  if (!target || target.kind !== 'group' || target.groupId !== group.id) return;
+  const related = event.relatedTarget as Node | null;
+  const current = event.currentTarget as HTMLElement;
+  if (related && current.contains(related)) return;
+  dropTarget.value = null;
+}
+
+function onGroupDrop(event: DragEvent, group: TabGroup): void {
+  event.preventDefault();
+  event.stopPropagation();
+  const target = dropTarget.value;
+  const valid = dropTargetValid.value;
+  const ids = [...dragIds.value];
+  clearDragState();
+  if (!valid || !target || target.kind !== 'group' || target.groupId !== group.id) return;
+  if (ids.length === 0) return;
+  void store.moveTabs({ kind: 'group', ids, groupId: group.id, position: 'end' });
+}
+
+function onListDragOver(event: DragEvent): void {
+  if (dragIds.value.length === 0) return;
+  const target = event.target as HTMLElement | null;
+  if (target && target.closest('[data-tab-id], .group-block, .group-head')) return;
+  event.preventDefault();
+  dropTarget.value = { kind: 'top-end' };
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = dropTargetValid.value ? 'move' : 'none';
+  }
+}
+
+function onListDragLeave(event: DragEvent): void {
+  if (dropTarget.value?.kind !== 'top-end') return;
+  const related = event.relatedTarget as Node | null;
+  const current = event.currentTarget as HTMLElement;
+  if (related && current.contains(related)) return;
+  dropTarget.value = null;
+}
+
+function onListDrop(event: DragEvent): void {
+  if (dragIds.value.length === 0) return;
+  const target = event.target as HTMLElement | null;
+  if (target && target.closest('[data-tab-id], .group-block, .group-head')) return;
+  event.preventDefault();
+  const valid = dropTargetValid.value;
+  const ids = [...dragIds.value];
+  clearDragState();
+  if (!valid || ids.length === 0) return;
+  void store.moveTabs({ kind: 'top', ids, position: 'end' });
+}
+
+function rowDropClass(id: string): Record<string, boolean> {
+  const target = dropTarget.value;
+  if (!target || (target.kind !== 'before' && target.kind !== 'after') || target.anchorId !== id) {
+    return {};
+  }
+  return {
+    'drop-before': target.kind === 'before',
+    'drop-after': target.kind === 'after',
+    'drop-invalid': !dropTargetValid.value,
+  };
+}
+
+function isGroupDrop(groupId: string): boolean {
+  const target = dropTarget.value;
+  return target?.kind === 'group' && target.groupId === groupId;
+}
+
+function isGroupDropInvalid(groupId: string): boolean {
+  return isGroupDrop(groupId) && !dropTargetValid.value;
+}
+
+function isDragging(id: string): boolean {
+  return dragIds.value.includes(id);
 }
 
 // ---------- Инлайн-переименование ----------
@@ -237,8 +495,19 @@ function onListMouseDown(event: MouseEvent): void {
   window.addEventListener('mouseup', onUp);
 }
 
+onMounted(() => {
+  window.addEventListener('mousedown', onWindowMouseDown);
+  window.addEventListener('keydown', onWindowKeyDown);
+  window.addEventListener('resize', closeTransient);
+  window.addEventListener('blur', closeTransient);
+});
+
 onBeforeUnmount(() => {
   marqueeCleanup?.();
+  window.removeEventListener('mousedown', onWindowMouseDown);
+  window.removeEventListener('keydown', onWindowKeyDown);
+  window.removeEventListener('resize', closeTransient);
+  window.removeEventListener('blur', closeTransient);
 });
 
 // ---------- Клавиатура ----------
@@ -310,6 +579,35 @@ function onPaneKeydown(event: KeyboardEvent): void {
         <span class="pane-count wt-muted">{{ countLabel }}</span>
       </div>
       <div class="wt-spacer"></div>
+      <div class="quick-select" role="group" :aria-label="t.quickSelectAria">
+        <button
+          type="button"
+          class="quick-btn"
+          :disabled="model.visibleIds.length === 0"
+          :title="t.selAll"
+          @click="store.selectAllVisible()"
+        >
+          {{ t.selAllShort }}
+        </button>
+        <button
+          type="button"
+          class="quick-btn"
+          :disabled="state.selected.size === 0"
+          :title="t.selClear"
+          @click="store.clearSelection()"
+        >
+          {{ t.selNoneShort }}
+        </button>
+        <button
+          type="button"
+          class="quick-btn"
+          :disabled="model.visibleIds.length === 0"
+          :title="t.selInvert"
+          @click="store.invertSelection()"
+        >
+          {{ t.selInvertShort }}
+        </button>
+      </div>
       <div class="wt-seg" role="group" :aria-label="t.viewModeAria">
         <button
           type="button"
@@ -370,6 +668,21 @@ function onPaneKeydown(event: KeyboardEvent): void {
         <button type="button" class="sel-btn" :title="t.selCopy" @click="store.copyLinks(selectedIds)">
           ⧉ <span>{{ t.selCopy }}</span>
         </button>
+        <div class="sel-move">
+          <button
+            type="button"
+            class="sel-btn"
+            :class="{ 'is-on': movePopoverOpen }"
+            :title="t.selMove"
+            :aria-expanded="movePopoverOpen"
+            @click="toggleMovePopover"
+          >
+            ↕ <span>{{ t.selMove }}</span> ▾
+          </button>
+          <div v-if="movePopoverOpen" class="sel-popover" role="dialog" :aria-label="t.selMove">
+            <MoveActions :ids="selectedIds" @done="movePopoverOpen = false" />
+          </div>
+        </div>
         <button
           type="button"
           class="sel-btn sel-btn-danger"
@@ -390,8 +703,23 @@ function onPaneKeydown(event: KeyboardEvent): void {
       </div>
     </div>
 
-    <div ref="listEl" class="list" @mousedown="onListMouseDown">
-      <div class="rows" :class="{ 'rows-expanded': isExpanded }" @dragstart.prevent>
+    <div
+      ref="listEl"
+      class="list"
+      @mousedown="onListMouseDown"
+      @dragover="onListDragOver"
+      @dragleave="onListDragLeave"
+      @drop="onListDrop"
+      @scroll="closeTransient"
+    >
+      <div
+        class="rows"
+        :class="{
+          'rows-expanded': isExpanded,
+          'drop-end': dropTarget?.kind === 'top-end' && dropTargetValid,
+          'drop-end-invalid': dropTarget?.kind === 'top-end' && !dropTargetValid,
+        }"
+      >
         <div v-if="isExpanded" class="row row-header" :style="gridStyle">
           <div class="cell cell-icon"></div>
           <div
@@ -413,7 +741,17 @@ function onPaneKeydown(event: KeyboardEvent): void {
           </div>
 
           <!-- Заголовок группы -->
-          <div v-else-if="item.kind === 'group'" class="group-block">
+          <div
+            v-else-if="item.kind === 'group'"
+            class="group-block"
+            :class="{
+              'drop-into': isGroupDrop(item.group.id),
+              'drop-invalid': isGroupDropInvalid(item.group.id),
+            }"
+            @dragover="onGroupDragOver($event, item.group)"
+            @dragleave="onGroupDragLeave($event, item.group)"
+            @drop="onGroupDrop($event, item.group)"
+          >
             <div
               class="group-head"
               :class="{ 'is-collapsed': item.group.collapsed && !model.hasQuery }"
@@ -510,9 +848,25 @@ function onPaneKeydown(event: KeyboardEvent): void {
             <div
               v-if="!isExpanded"
               class="row row-compact"
-              :class="{ 'is-selected': isSelected(item.tab.id), 'is-missing': item.missing, 'in-group': item.inGroup }"
+              :class="[
+                {
+                  'is-selected': isSelected(item.tab.id),
+                  'is-missing': item.missing,
+                  'in-group': item.inGroup,
+                  'is-dragging': isDragging(item.tab.id),
+                },
+                rowDropClass(item.tab.id),
+              ]"
               :data-tab-id="item.tab.id"
+              :draggable="state.editingTabId !== item.tab.id"
               @click="onRowClick($event, item.tab)"
+              @contextmenu.prevent="onRowContextMenu($event, item.tab)"
+              @mousedown="onRowMouseDown"
+              @dragstart="onRowDragStart($event, item.tab)"
+              @dragend="onRowDragEnd"
+              @dragover="onRowDragOver($event, item.tab)"
+              @dragleave="onRowDragLeave($event, item.tab)"
+              @drop="onRowDrop($event, item.tab)"
             >
               <span class="cell-icon">
                 <img
@@ -565,10 +919,26 @@ function onPaneKeydown(event: KeyboardEvent): void {
             <div
               v-else
               class="row row-expanded"
-              :class="{ 'is-selected': isSelected(item.tab.id), 'is-missing': item.missing, 'in-group': item.inGroup }"
+              :class="[
+                {
+                  'is-selected': isSelected(item.tab.id),
+                  'is-missing': item.missing,
+                  'in-group': item.inGroup,
+                  'is-dragging': isDragging(item.tab.id),
+                },
+                rowDropClass(item.tab.id),
+              ]"
               :style="gridStyle"
               :data-tab-id="item.tab.id"
+              :draggable="state.editingTabId !== item.tab.id"
               @click="onRowClick($event, item.tab)"
+              @contextmenu.prevent="onRowContextMenu($event, item.tab)"
+              @mousedown="onRowMouseDown"
+              @dragstart="onRowDragStart($event, item.tab)"
+              @dragend="onRowDragEnd"
+              @dragover="onRowDragOver($event, item.tab)"
+              @dragleave="onRowDragLeave($event, item.tab)"
+              @drop="onRowDrop($event, item.tab)"
             >
               <span class="cell-icon">
                 <img
@@ -650,6 +1020,17 @@ function onPaneKeydown(event: KeyboardEvent): void {
     </div>
 
     <div v-if="marquee" class="marquee" :style="marqueeStyle" aria-hidden="true"></div>
+
+    <TabContextMenu
+      v-if="contextMenuData"
+      :x="contextMenuData.x"
+      :y="contextMenuData.y"
+      :tab="contextMenuData.tab"
+      :ids="contextMenuData.ids"
+      :missing="contextMenuData.missing"
+      @close="contextMenu = null"
+      @rename="onContextRename"
+    />
   </section>
 </template>
 
@@ -696,6 +1077,37 @@ function onPaneKeydown(event: KeyboardEvent): void {
 .pane-count {
   font-size: var(--wt-font-size-sm);
   white-space: nowrap;
+}
+
+.quick-select {
+  display: flex;
+  align-items: center;
+  gap: var(--wt-sp-1);
+  flex: none;
+}
+
+.quick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: calc(var(--wt-control-h) - 4px);
+  padding: 0 var(--wt-sp-4);
+  border: 1px solid var(--wt-border-strong);
+  border-radius: var(--wt-radius);
+  background: var(--wt-surface);
+  color: var(--wt-text);
+  font-size: var(--wt-font-size-sm);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.quick-btn:hover:not(:disabled) {
+  background: var(--wt-hover);
+}
+
+.quick-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .banner {
@@ -775,6 +1187,22 @@ function onPaneKeydown(event: KeyboardEvent): void {
   line-height: 1;
 }
 
+.sel-move {
+  position: relative;
+}
+
+.sel-popover {
+  position: absolute;
+  top: calc(100% + var(--wt-sp-2));
+  left: 0;
+  z-index: calc(var(--wt-z-drawer) - 1);
+  padding: var(--wt-sp-4);
+  background: var(--wt-surface);
+  border: 1px solid var(--wt-border-strong);
+  border-radius: var(--wt-radius);
+  box-shadow: var(--wt-shadow-pop);
+}
+
 .list {
   position: relative;
   flex: 1 1 auto;
@@ -797,10 +1225,53 @@ function onPaneKeydown(event: KeyboardEvent): void {
 /* ---------- Строки ---------- */
 
 .row {
+  position: relative;
   border-left: 3px solid transparent;
   padding: 0 var(--wt-sp-4) 0 var(--wt-sp-5);
   cursor: default;
   user-select: none;
+}
+
+.row.is-dragging {
+  opacity: 0.45;
+}
+
+.row.drop-before::before,
+.row.drop-after::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  height: 2px;
+  background: var(--wt-accent);
+  pointer-events: none;
+}
+
+.row.drop-before::before {
+  top: -1px;
+}
+
+.row.drop-after::after {
+  bottom: -1px;
+}
+
+.row.drop-invalid.drop-before::before,
+.row.drop-invalid.drop-after::after {
+  background: var(--wt-danger);
+}
+
+.rows.drop-end::after,
+.rows.drop-end-invalid::after {
+  content: '';
+  display: block;
+  height: 2px;
+  margin: var(--wt-sp-1) var(--wt-sp-4) 0;
+  background: var(--wt-accent);
+}
+
+.rows.drop-end-invalid::after {
+  background: var(--wt-danger);
 }
 
 .row:hover {
@@ -910,6 +1381,7 @@ function onPaneKeydown(event: KeyboardEvent): void {
   padding: 0 var(--wt-sp-3);
 }
 
+.row :deep(.btn-switch),
 .row :deep(.btn-open),
 .row :deep(.btn-copy),
 .row :deep(.btn-edit),
@@ -918,11 +1390,13 @@ function onPaneKeydown(event: KeyboardEvent): void {
   opacity: 0;
 }
 
+.row:hover :deep(.btn-switch),
 .row:hover :deep(.btn-open),
 .row:hover :deep(.btn-copy),
 .row:hover :deep(.btn-edit),
 .row:hover :deep(.btn-pin),
 .row:hover :deep(.btn-delete),
+.row :deep(.btn-switch:focus-visible),
 .row :deep(.btn-open:focus-visible),
 .row :deep(.btn-copy:focus-visible),
 .row :deep(.btn-edit:focus-visible),
@@ -1040,6 +1514,16 @@ function onPaneKeydown(event: KeyboardEvent): void {
 
 .group-block {
   border-top: 1px solid var(--wt-border);
+}
+
+.group-block.drop-into .group-head {
+  background: var(--wt-accent-soft);
+  box-shadow: inset 2px 0 0 0 var(--wt-accent);
+}
+
+.group-block.drop-invalid .group-head {
+  background: var(--wt-danger-soft);
+  box-shadow: inset 2px 0 0 0 var(--wt-danger);
 }
 
 .group-head {

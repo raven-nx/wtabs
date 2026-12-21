@@ -603,7 +603,7 @@ export function closeDialog(): void {
 
 export async function updateView(patch: Partial<ViewConfig>): Promise<void> {
   try {
-    await rpc.call('updateView', patch);
+    await rpc.call('updateView', { patch });
     await refreshSnapshot();
   } catch (error) {
     toast('error', errorText(error));
@@ -624,7 +624,7 @@ export async function updateSettings(patch: Partial<LocalSettings>): Promise<voi
     applyAppearance(snap.settings);
   }
   try {
-    const settings = await rpc.call<LocalSettings>('updateSettings', patch);
+    const settings = await rpc.call<LocalSettings>('updateSettings', { patch });
     if (state.snapshot) {
       state.snapshot.settings = settings;
       applyAppearance(settings);

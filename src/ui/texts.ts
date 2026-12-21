@@ -113,6 +113,8 @@ export const t = {
   groupEmpty: 'В группе нет вкладок',
   missingHint: 'Не открыта в браузере',
   openHint: 'Открыть в браузере',
+  copyLinkHint: 'Копировать ссылку',
+  deleteTabHint: 'Удалить вкладку (в корзину)',
   renameHint: 'Переименовать (F2)',
   favoriteOn: 'В избранное',
   favoriteOff: 'Убрать из избранного',

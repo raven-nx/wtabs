@@ -73,8 +73,9 @@
   --wt-icon: 16px;
   --wt-favicon: 18px;
   --wt-badge-h: 18px;
+  --wt-trash-dot: 6px;
   --wt-row-icon-w: 30px;
-  --wt-row-actions-w: 118px;
+  --wt-row-actions-w: 188px;
   --wt-row-action: 22px;
   --wt-group-chip: 10px;
   --wt-palette-cols: 9;
@@ -344,25 +345,6 @@ textarea {
 
 .wt-icon-wrap {
   position: relative;
-}
-
-.wt-icon-badge {
-  position: absolute;
-  top: calc(-1 * var(--wt-sp-2));
-  right: calc(-1 * var(--wt-sp-2));
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: var(--wt-badge-h);
-  height: var(--wt-badge-h);
-  padding: 0 var(--wt-sp-1);
-  border-radius: var(--wt-sp-6);
-  background: var(--wt-danger);
-  color: var(--wt-on-color);
-  font-size: var(--wt-font-size-xs);
-  font-weight: 700;
-  line-height: 1;
-  pointer-events: none;
 }
 
 .wt-drawer-backdrop {

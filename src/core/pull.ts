@@ -69,11 +69,68 @@ export function pullSession(input: PullInput): PullResult {
   // --- Группы из live ---
   const liveGroupById = new Map(liveGroups.map((g) => [g.nativeId, g]));
   const boundGroupByNative = new Map<number, string>();
+  const usedGroupIds = new Set<string>();
   for (const [groupId, nativeId] of Object.entries(input.groupBindings)) {
-    if (groupMap.has(groupId) && liveGroupById.has(nativeId) && !boundGroupByNative.has(nativeId)) {
+    if (
+      groupMap.has(groupId) &&
+      liveGroupById.has(nativeId) &&
+      !boundGroupByNative.has(nativeId) &&
+      !usedGroupIds.has(groupId)
+    ) {
       boundGroupByNative.set(nativeId, groupId);
+      usedGroupIds.add(groupId);
     }
   }
+
+  const groupTitleOf = (lg: LiveGroup): string => lg.title.trim() || 'Группа';
+
+  // Сколько записей уже ссылается на каждую группу (для выбора существующей группы по имени).
+  const groupChildren = new Map<string, number>();
+  for (const t of tabMap.values()) {
+    if (!t.pinned && t.groupId && groupMap.has(t.groupId)) {
+      groupChildren.set(t.groupId, (groupChildren.get(t.groupId) ?? 0) + 1);
+    }
+  }
+
+  /**
+   * Запасное сопоставление live-группы с существующей группой, если привязки нет
+   * (перезапуск браузера/обновление расширения очищают storage.session, смена окна):
+   * 1) по группе записей, сопоставленных вкладкам этой live-группы;
+   * 2) по совпадению названия среди ещё не занятых групп (сначала непустые).
+   * Без этого Pull создавал бы новую группу, а старая оставалась бы пустым дублем внизу списка.
+   */
+  const findUnboundGroup = (lg: LiveGroup): string | null => {
+    const counts = new Map<string, number>();
+    for (const [recordId, lt] of match.matches) {
+      if (lt.nativeGroupId !== lg.nativeId) continue;
+      const rec = tabMap.get(recordId);
+      if (!rec || rec.pinned || !rec.groupId) continue;
+      if (!groupMap.has(rec.groupId) || usedGroupIds.has(rec.groupId)) continue;
+      counts.set(rec.groupId, (counts.get(rec.groupId) ?? 0) + 1);
+    }
+    if (counts.size > 0) {
+      const ranked = [...counts.entries()].sort((a, b) => {
+        if (a[1] !== b[1]) return b[1] - a[1];
+        const ga = groupMap.get(a[0])!;
+        const gb = groupMap.get(b[0])!;
+        if (ga.sortKey !== gb.sortKey) return ga.sortKey < gb.sortKey ? -1 : 1;
+        return ga.id < gb.id ? -1 : ga.id > gb.id ? 1 : 0;
+      });
+      return ranked[0]![0];
+    }
+    const wantedName = groupTitleOf(lg).toLowerCase();
+    const byName = [...groupMap.values()]
+      .filter((g) => !usedGroupIds.has(g.id) && g.name.trim().toLowerCase() === wantedName)
+      .sort((a, b) => {
+        const ca = groupChildren.get(a.id) ?? 0;
+        const cb = groupChildren.get(b.id) ?? 0;
+        if (ca !== cb) return cb - ca;
+        if (a.sortKey !== b.sortKey) return a.sortKey < b.sortKey ? -1 : 1;
+        return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+      });
+    return byName.length > 0 ? byName[0]!.id : null;
+  };
+
   const nativeToGroupId = new Map<number, string>();
   const newGroupBindings: Record<string, number> = {};
   let groupsCreated = 0;
@@ -81,9 +138,10 @@ export function pullSession(input: PullInput): PullResult {
   for (const lg of liveGroups) {
     const title = lg.title.trim();
     const color = isGroupColor(lg.color) ? lg.color : 'grey';
-    const boundId = boundGroupByNative.get(lg.nativeId);
+    const boundId = boundGroupByNative.get(lg.nativeId) ?? findUnboundGroup(lg);
     if (boundId) {
       const g = groupMap.get(boundId)!;
+      usedGroupIds.add(boundId);
       let changed = false;
       if (title && title !== g.name) {
         g.name = title;
@@ -104,7 +162,7 @@ export function pullSession(input: PullInput): PullResult {
       const g: TabGroup = {
         id: newId(),
         sessionId: input.session.id,
-        name: title || 'Группа',
+        name: groupTitleOf(lg),
         color,
         collapsed: Boolean(lg.collapsed),
         sortKey: '',
@@ -112,6 +170,7 @@ export function pullSession(input: PullInput): PullResult {
         updatedAt: now,
       };
       groupMap.set(g.id, g);
+      usedGroupIds.add(g.id);
       newGroupBindings[g.id] = lg.nativeId;
       nativeToGroupId.set(lg.nativeId, g.id);
       groupsCreated += 1;

@@ -208,4 +208,101 @@ describe('pullSession', () => {
     );
     expect(result.tabs[0]!.title).toBe('example.com');
   });
+
+  it('переиспользует существующую группу при потерянных привязках (перезапуск браузера)', () => {
+    const group = makeGroup({ id: 'g1', name: 'Работа', color: 'blue', sortKey: 'a1' });
+    const r1 = makeTab({ id: 'r1', url: 'https://one.test', groupId: 'g1', sortKey: 'a0' });
+    const r2 = makeTab({ id: 'r2', url: 'https://two.test', groupId: 'g1', sortKey: 'a1' });
+    const result = pullSession(
+      baseInput({
+        tabs: [r1, r2],
+        groups: [group],
+        bindings: {},
+        groupBindings: {},
+        live: [
+          makeLive({ nativeId: 1, index: 0, url: 'https://one.test', nativeGroupId: 200 }),
+          makeLive({ nativeId: 2, index: 1, url: 'https://two.test', nativeGroupId: 200 }),
+        ],
+        liveGroups: [makeLiveGroup({ nativeId: 200, title: 'Работа', color: 'blue' })],
+      }),
+    );
+    expect(result.groups).toHaveLength(1);
+    expect(result.groups[0]).toMatchObject({ id: 'g1', name: 'Работа' });
+    expect(result.report.groupsCreated).toBe(0);
+    expect(result.groupBindings).toEqual({ g1: 200 });
+    const byId = new Map(result.tabs.map((t) => [t.id, t]));
+    expect(byId.get('r1')!.groupId).toBe('g1');
+    expect(byId.get('r2')!.groupId).toBe('g1');
+  });
+
+  it('при выборе существующей группы по вкладкам не путает её с пустым дублем по имени', () => {
+    const emptyDup = makeGroup({ id: 'g-empty', name: 'Работа', sortKey: 'a0' });
+    const real = makeGroup({ id: 'g-real', name: 'Работа', sortKey: 'a1' });
+    const r1 = makeTab({ id: 'r1', url: 'https://one.test', groupId: 'g-real', sortKey: 'a0' });
+    const result = pullSession(
+      baseInput({
+        tabs: [r1],
+        groups: [emptyDup, real],
+        bindings: {},
+        groupBindings: {},
+        live: [makeLive({ nativeId: 1, url: 'https://one.test', nativeGroupId: 200 })],
+        liveGroups: [makeLiveGroup({ nativeId: 200, title: 'Работа' })],
+      }),
+    );
+    expect(result.groups.map((g) => g.id).sort()).toEqual(['g-empty', 'g-real']);
+    expect(result.groupBindings).toEqual({ 'g-real': 200 });
+    expect(result.report.groupsCreated).toBe(0);
+    expect(result.tabs.find((t) => t.id === 'r1')!.groupId).toBe('g-real');
+  });
+
+  it('переиспользует существующую группу по названию, если вкладки не сопоставились', () => {
+    const group = makeGroup({ id: 'g1', name: 'Работа', sortKey: 'a0' });
+    const old = makeTab({ id: 'r-old', url: 'https://old.test', groupId: 'g1', sortKey: 'a0' });
+    const result = pullSession(
+      baseInput({
+        tabs: [old],
+        groups: [group],
+        bindings: {},
+        groupBindings: {},
+        live: [makeLive({ nativeId: 5, url: 'https://new.test', title: 'New', nativeGroupId: 200 })],
+        liveGroups: [makeLiveGroup({ nativeId: 200, title: ' работа ', color: 'red' })],
+      }),
+    );
+    expect(result.groups).toHaveLength(1);
+    expect(result.groups[0]).toMatchObject({ id: 'g1', name: 'работа', color: 'red' });
+    expect(result.report.groupsCreated).toBe(0);
+    expect(result.groupBindings).toEqual({ g1: 200 });
+    const added = result.tabs.find((t) => t.url === 'https://new.test')!;
+    expect(added.groupId).toBe('g1');
+    expect(result.tabs.find((t) => t.id === 'r-old')!.groupId).toBe('g1');
+  });
+
+  it('не привязывает одну существующую группу к двум live-группам', () => {
+    const group = makeGroup({ id: 'g1', name: 'Работа', sortKey: 'a0' });
+    const r1 = makeTab({ id: 'r1', url: 'https://one.test', groupId: 'g1', sortKey: 'a0' });
+    const result = pullSession(
+      baseInput({
+        tabs: [r1],
+        groups: [group],
+        bindings: {},
+        groupBindings: {},
+        live: [
+          makeLive({ nativeId: 1, index: 0, url: 'https://one.test', nativeGroupId: 200 }),
+          makeLive({ nativeId: 2, index: 1, url: 'https://two.test', nativeGroupId: 201 }),
+        ],
+        liveGroups: [
+          makeLiveGroup({ nativeId: 200, title: 'Работа' }),
+          makeLiveGroup({ nativeId: 201, title: 'Работа' }),
+        ],
+      }),
+    );
+    expect(result.groups).toHaveLength(2);
+    expect(result.report.groupsCreated).toBe(1);
+    expect(result.groupBindings.g1).toBe(200);
+    const created = result.groups.find((g) => g.id !== 'g1')!;
+    expect(result.groupBindings[created.id]).toBe(201);
+    const byUrl = new Map(result.tabs.map((t) => [t.url, t]));
+    expect(byUrl.get('https://one.test')!.groupId).toBe('g1');
+    expect(byUrl.get('https://two.test')!.groupId).toBe(created.id);
+  });
 });

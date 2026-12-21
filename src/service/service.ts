@@ -1,6 +1,8 @@
 import type { BrowserAdapter } from '../browser/adapter';
 import { createDefaultView, fallbackTitle, isFieldType } from '../core/fields';
 import { newId } from '../core/ids';
+import { planMove } from '../core/move';
+import type { MoveRequest } from '../core/move';
 import { assignSequentialKeys, keyAfter, maxKey, sortByKey } from '../core/order';
 import { buildFlatOrder, isNewTabUrl, isOpenableUrl, isRestorableUrl, unrestorableReason } from '../core/plan';
 import { pullSession } from '../core/pull';
@@ -16,6 +18,7 @@ import type {
   LiveGroup,
   LiveTab,
   LocalSettings,
+  MoveReport,
   RuntimeState,
   SelectOption,
   Session,
@@ -110,6 +113,44 @@ function isNonEmptyString(value: unknown): value is string {
 
 function numberOr(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+/** Валидация запроса на перемещение записей из RPC. */
+function parseMoveRequest(raw: unknown): MoveRequest | null {
+  const o = asObject(raw);
+  const ids = Array.isArray(o.ids)
+    ? [...new Set(o.ids.filter((x): x is string => typeof x === 'string' && x.length > 0))]
+    : [];
+  if (ids.length === 0) return null;
+  const position = o.position === 'start' || o.position === 'end' ? o.position : null;
+  switch (o.kind) {
+    case 'relative': {
+      const direction = o.direction;
+      if (direction === 'up' || direction === 'down' || direction === 'start' || direction === 'end') {
+        return { kind: 'relative', ids, direction };
+      }
+      return null;
+    }
+    case 'before':
+    case 'after':
+      if (typeof o.anchorId === 'string' && o.anchorId.length > 0) {
+        return { kind: o.kind, ids, anchorId: o.anchorId };
+      }
+      return null;
+    case 'group': {
+      if (!position) return null;
+      if (o.groupId === null) return { kind: 'group', ids, groupId: null, position };
+      if (typeof o.groupId === 'string' && o.groupId.length > 0) {
+        return { kind: 'group', ids, groupId: o.groupId, position };
+      }
+      return null;
+    }
+    case 'top':
+    case 'pinned':
+      return position ? { kind: o.kind, ids, position } : null;
+    default:
+      return null;
+  }
 }
 
 // ---------- валидация импорта ----------
@@ -364,6 +405,10 @@ export class WTabsService {
         return this.clearTrash();
       case 'openRecord':
         return this.openRecord(requireString(p.id, 'id'));
+      case 'activateRecord':
+        return this.activateRecord(requireString(p.id, 'id'));
+      case 'moveTabs':
+        return this.moveTabs(p.request);
       case 'updateView':
         return this.updateView(asObject(p.patch));
       case 'updateSettings':
@@ -1084,6 +1129,43 @@ export class WTabsService {
       ? await this.adapter.createTab({ windowId, active: true })
       : await this.adapter.createTab({ windowId, url: rec.url, active: true });
     return { nativeId: liveTab.nativeId };
+  }
+
+  /** Переключиться на реальную вкладку, сопоставленную с записью. */
+  private async activateRecord(id: string): Promise<{ nativeId: number }> {
+    const rec = await repo.getTab(id);
+    if (!rec) throw new ServiceError('NOT_FOUND', 'Запись не найдена');
+    const { live, runtime } = await this.readLive();
+    const tabs = await repo.getTabsBySession(rec.sessionId);
+    const matched = matchSessionToLive(tabs, live, runtime.bindings, this.orphanIdSet(runtime));
+    const liveTab = matched.matches.get(id);
+    if (!liveTab) {
+      throw new ServiceError(
+        'NOT_FOUND',
+        'Вкладка не открыта в браузере. Примените сессию, чтобы открыть её.',
+      );
+    }
+    try {
+      await this.adapter.activateTab(liveTab.nativeId);
+    } catch (error) {
+      throw new ServiceError('BROWSER_API', `Не удалось переключиться на вкладку: ${errorMessage(error)}`);
+    }
+    return { nativeId: liveTab.nativeId };
+  }
+
+  /** Перемещение записей активной сессии (reorder и смена группы) одной транзакцией. */
+  private async moveTabs(rawRequest: unknown): Promise<MoveReport> {
+    const request = parseMoveRequest(rawRequest);
+    if (!request) throw new ServiceError('VALIDATION', 'Некорректный запрос перемещения');
+    const session = await this.getActiveSession();
+    if (!session) throw new ServiceError('NO_ACTIVE_SESSION', 'Нет активной сессии');
+    const [tabs, groups] = await Promise.all([
+      repo.getTabsBySession(session.id),
+      repo.getGroupsBySession(session.id),
+    ]);
+    const result = planMove(tabs, groups, request, Date.now());
+    if (result.changed.length > 0) await repo.putTabs(result.changed);
+    return { moved: result.moved, skipped: result.skipped, reason: result.reason };
   }
 
   private async updateView(patch: Record<string, unknown>): Promise<ViewConfig> {

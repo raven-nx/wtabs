@@ -228,6 +228,15 @@ export interface ImportReport {
   skipped: number;
 }
 
+export interface MoveReport {
+  /** Сколько записей получило новые позиции. */
+  moved: number;
+  /** Сколько выбранных записей пропущено из-за несовместимой зоны. */
+  skipped: number;
+  /** Причина, если переместить ничего не удалось. */
+  reason: string | null;
+}
+
 export interface ExportData {
   sessions: Session[];
   groups: TabGroup[];

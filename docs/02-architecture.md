@@ -95,8 +95,10 @@ MV3 Service Worker может быть выгружен в любой момен
 | `updateView` | Настройки отображения активной сессии |
 | `updateSettings` | Локальные настройки |
 | `openRecord` | Открыть URL записи в новой вкладке управляемого окна |
+| `activateRecord` | Переключиться на реальную вкладку, сопоставленную с записью, и сфокусировать её окно |
 | `exportData` / `importData` | Экспорт/импорт JSON (импорт с режимом замены) |
-| `moveTabs` / `pasteTabs` | *(M2)* перенос/копирование между контейнерами и сессиями (drag&drop) |
+| `moveTabs` | Перемещение записей активной сессии: reorder, смена группы и контейнера (drag&drop, меню, кнопки) |
+| `pasteTabs` | *(M2)* копирование записей между сессиями |
 | `reorderSessions` | *(M2)* порядок сессий |
 
 Ошибки RPC имеют стабильные коды (`NOT_FOUND`, `VALIDATION`, `NO_ACTIVE_SESSION`,
@@ -375,9 +377,11 @@ interface RuntimeState {
   обёртки над RPC с оптимистичным обновлением только для мгновенных флагов (при ошибке —
   откат и перечитывание).
 - Компоненты прототипа (`src/ui/components/`): `TabPane.vue` (заголовок, баннер новых вкладок,
-  тулбар выделения, список, рамка выделения, клавиатура), `RowActions.vue`, `SessionsSidebar.vue`,
-  `TrashDrawer.vue`, `SettingsDrawer.vue`, `Modal.vue` и диалоги `SwitchDialog.vue`,
-  `ApplyDialog.vue`, `ApplyReportDialog.vue`, `ImportDialog.vue`, `ConfirmDialog.vue`.
+  тулбар выделения, быстрые кнопки выделения, список, drag&drop, контекстное меню, рамка
+  выделения, клавиатура), `RowActions.vue`, `MoveActions.vue`, `TabContextMenu.vue`,
+  `SessionsSidebar.vue`, `TrashDrawer.vue`, `SettingsDrawer.vue`, `Modal.vue` и диалоги
+  `SwitchDialog.vue`, `ApplyDialog.vue`, `ApplyReportDialog.vue`, `ImportDialog.vue`,
+  `ConfirmDialog.vue`.
   Верхняя панель, тосты и подключение диалогов — в `entrypoints/app/App.vue`; попап —
   `entrypoints/popup/App.vue`. Чистые функции вывода — `src/ui/derive.ts`; открытие вкладки
   приложения — `src/ui/navigation.ts`.
@@ -389,9 +393,15 @@ interface RuntimeState {
   `v-for` (до сотен записей работает приемлемо).
 - **Выделение** — чистая логика в `src/core/selection.ts` (диапазон, Ctrl-переключение,
   пересечение прямоугольника с строками), UI только передаёт координаты и порядок.
+- **Перемещение** — чистая логика в `src/core/move.ts` (`planMove`): вычисляет новые `sortKey`,
+  `groupId` и `pinned` только для изменившихся записей; сервис сохраняет их одной транзакцией.
+  Поддерживаются относительные сдвиги, вставка до/после записи, перенос в группу/на верхний
+  уровень/в закреплённые; несовместимые зоны пропускаются с причиной.
 - **Drag&drop** — HTML5 DnD (desktop-only) с зонами: до/после записи, внутрь группы, на
-  заголовок группы, на другую панель. Во время drag показывается линия-индикатор; Ctrl при
-  drop между панелями = копия. Альтернатива при проблемах с HTML5 DnD в Firefox — pointer-events.
+  заголовок группы, на пустое место списка (в конец верхнего уровня), на другую панель (M2).
+  Во время drag показывается линия-индикатор; запрещённые цели подсвечиваются красным.
+  Ctrl при drop между панелями = копия. Альтернатива при проблемах с HTML5 DnD в Firefox —
+  pointer-events.
 - **Темы и UI-киты**: семантические CSS-переменные (`--wt-bg`, `--wt-surface`, `--wt-text`,
   `--wt-muted`, `--wt-border`, `--wt-accent`, `--wt-danger`, `--wt-radius`, `--wt-row-h`,
   `--wt-font`). `document.documentElement.dataset.theme = 'light'|'dark'`,
@@ -413,6 +423,7 @@ interface BrowserAdapter {
   updateTab(nativeId: number, patch: { url?: string; pinned?: boolean }): Promise<void>;
   removeTabs(nativeIds: number[]): Promise<void>;
   moveTab(nativeId: number, index: number): Promise<void>;
+  activateTab(nativeId: number): Promise<void>;
   ungroupTabs(nativeIds: number[]): Promise<void>;
   groupTabs(input: { windowId: number; tabIds: number[]; title: string; color: GroupColor; collapsed: boolean }): Promise<number>;
   onTabsChanged(cb: () => void): () => void;

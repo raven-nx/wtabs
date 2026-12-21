@@ -11,6 +11,6 @@ export const DEFAULT_SETTINGS: LocalSettings = {
   confirmApply: true,
 };
 
-export const APP_VERSION = '0.1.1';
+export const APP_VERSION = '0.2.0';
 
 export const SESSION_SWITCH_MODES = ['ask', 'save-and-switch', 'switch-without-saving'] as const;

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   clearSelection,
   clickSelect,
+  invertSelection,
   isMarqueeTooSmall,
   marqueeSelect,
   normalizeRect,
@@ -79,5 +80,13 @@ describe('выделение прямоугольником', () => {
     expect([...selectAll(order).selected]).toEqual(order);
     expect(clearSelection().selected.size).toBe(0);
     expect(clearSelection().anchorId).toBeNull();
+  });
+
+  it('invertSelection инвертирует только видимые записи и сбрасывает якорь', () => {
+    const inv = invertSelection(new Set(['b', 'd', 'hidden']), order);
+    expect([...inv.selected].sort()).toEqual(['a', 'c', 'e']);
+    expect(inv.anchorId).toBeNull();
+    const all = invertSelection(new Set(order), order);
+    expect(all.selected.size).toBe(0);
   });
 });

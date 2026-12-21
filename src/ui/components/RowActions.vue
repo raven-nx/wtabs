@@ -29,7 +29,31 @@ function open(): void {
       :aria-label="t.openHint"
       @click="open"
     >
-      ↗
+      <svg
+        class="row-svg"
+        viewBox="0 0 16 16"
+        width="14"
+        height="14"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M6.5 3.5h-3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3" />
+        <path d="M9.5 2.5h4v4" />
+        <path d="M13.5 2.5 7.5 8.5" />
+      </svg>
+    </button>
+    <button
+      type="button"
+      class="row-btn btn-copy"
+      :title="t.copyLinkHint"
+      :aria-label="t.copyLinkHint"
+      @click="store.copyLinks([tab.id])"
+    >
+      ⧉
     </button>
     <button
       type="button"
@@ -69,6 +93,16 @@ function open(): void {
       @click="store.toggleFlag(tab, 'read')"
     >
       ✓
+    </button>
+    <button
+      v-if="!tab.pinned"
+      type="button"
+      class="row-btn btn-delete"
+      :title="t.deleteTabHint"
+      :aria-label="t.deleteTabHint"
+      @click="store.deleteTabs([tab.id])"
+    >
+      🗑
     </button>
   </div>
 </template>
@@ -136,5 +170,15 @@ function open(): void {
 
 .btn-pin.is-on {
   opacity: 1;
+}
+
+.row-svg {
+  display: block;
+  flex: none;
+}
+
+.btn-delete:hover {
+  background: var(--wt-danger-soft);
+  color: var(--wt-danger);
 }
 </style>

@@ -7,7 +7,7 @@ export default defineConfig({
     return {
       name: 'WTabs',
       description: 'Управление вкладками браузера через локальную базу данных',
-      version: '0.1.0',
+      version: '0.1.1',
       permissions: isFirefox
         ? ['tabs', 'storage', 'unlimitedStorage']
         : ['tabs', 'tabGroups', 'storage', 'unlimitedStorage', 'favicon'],

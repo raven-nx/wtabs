@@ -911,17 +911,23 @@ function onPaneKeydown(event: KeyboardEvent): void {
 }
 
 .row :deep(.btn-open),
+.row :deep(.btn-copy),
 .row :deep(.btn-edit),
-.row :deep(.btn-pin) {
+.row :deep(.btn-pin),
+.row :deep(.btn-delete) {
   opacity: 0;
 }
 
 .row:hover :deep(.btn-open),
+.row:hover :deep(.btn-copy),
 .row:hover :deep(.btn-edit),
 .row:hover :deep(.btn-pin),
+.row:hover :deep(.btn-delete),
 .row :deep(.btn-open:focus-visible),
+.row :deep(.btn-copy:focus-visible),
 .row :deep(.btn-edit:focus-visible),
 .row :deep(.btn-pin:focus-visible),
+.row :deep(.btn-delete:focus-visible),
 .row :deep(.btn-pin.is-on) {
   opacity: 1;
 }

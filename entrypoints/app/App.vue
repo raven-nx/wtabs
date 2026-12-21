@@ -12,7 +12,7 @@ import TabPane from '../../src/ui/components/TabPane.vue';
 import TrashDrawer from '../../src/ui/components/TrashDrawer.vue';
 import { state } from '../../src/ui/store';
 import * as store from '../../src/ui/store';
-import { THEME_LABELS, t } from '../../src/ui/texts';
+import { THEME_LABELS, recordsCount, t } from '../../src/ui/texts';
 
 const searchInput = ref<HTMLInputElement | null>(null);
 
@@ -20,6 +20,9 @@ const sessions = computed(() => state.snapshot?.sessions ?? []);
 const activeId = computed(() => state.snapshot?.activeSessionId ?? '');
 const diffCount = computed(() => store.totalDiff());
 const trashCount = computed(() => state.snapshot?.trash.length ?? 0);
+const trashTitle = computed(() =>
+  trashCount.value > 0 ? `${t.trash}: ${recordsCount(trashCount.value)}` : t.trash,
+);
 const theme = computed<LocalSettings['theme']>(() => state.snapshot?.settings.theme ?? 'system');
 
 const themeIcon = computed(() => {
@@ -275,12 +278,12 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="wt-icon-btn wt-icon-wrap"
-        :title="t.trash"
+        :title="trashTitle"
         :aria-label="t.trash"
         @click="state.trashOpen = true"
       >
         <span aria-hidden="true">🗑</span>
-        <span v-if="trashCount > 0" class="wt-icon-badge">{{ trashCount > 99 ? '99+' : trashCount }}</span>
+        <span v-if="trashCount > 0" class="trash-dot" aria-hidden="true"></span>
       </button>
 
       <button
@@ -447,6 +450,17 @@ onBeforeUnmount(() => {
 
 .apply-badge {
   margin-left: var(--wt-sp-1);
+}
+
+.trash-dot {
+  position: absolute;
+  top: var(--wt-sp-1);
+  right: var(--wt-sp-1);
+  width: var(--wt-trash-dot);
+  height: var(--wt-trash-dot);
+  border-radius: 50%;
+  background: var(--wt-muted);
+  pointer-events: none;
 }
 
 .search {

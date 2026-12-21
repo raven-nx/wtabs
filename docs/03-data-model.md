@@ -101,6 +101,7 @@ interface ViewConfig {
   visibleFields: FieldId[];              // поля расширенного вида, в порядке показа
   fieldWidths: Record<FieldId, number>;  // px для табличного расширенного вида (опционально)
   sort: { fieldId: FieldId; direction: 'asc' | 'desc' } | null;
+  pinnedCollapsed: boolean;              // секция «Закреплённые» свёрнута в панели сессии
 }
 ```
 
@@ -113,6 +114,7 @@ const DEFAULT_VIEW: ViewConfig = {
   visibleFields: ['sys.url', 'sys.group', 'sys.pinned', 'sys.favorite', 'sys.read', 'sys.createdAt'],
   fieldWidths: {},
   sort: null,
+  pinnedCollapsed: false,
 };
 ```
 
@@ -126,6 +128,9 @@ const DEFAULT_VIEW: ViewConfig = {
   не показываются; расширенный вид показывает выбранные поля.
 - `sort` влияет только на отображение и не меняет `sortKey`; ручной drag&drop при активной
   сортировке отключается (показывается подсказка).
+- `pinnedCollapsed` хранит состояние сворачивания секции «Закреплённые» для панели сессии; при
+  активном поиске секция временно разворачивается, чтобы найденные закреплённые записи были
+  видны. В сессиях без поля оно нормализуется в `false`.
 
 ### FieldDef — пользовательское поле
 

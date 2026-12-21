@@ -115,7 +115,11 @@ const EMPTY_MODEL: PaneModel = {
 };
 
 export const pane = computed<PaneModel>(() =>
-  state.snapshot ? buildPaneModel(state.snapshot, state.search) : EMPTY_MODEL,
+  state.snapshot
+    ? buildPaneModel(state.snapshot, state.search, {
+        pinnedCollapsed: state.snapshot.activeView?.pinnedCollapsed ?? false,
+      })
+    : EMPTY_MODEL,
 );
 
 /** Активная сессия (сводка) или null. */
@@ -667,6 +671,12 @@ export function setViewMode(mode: ViewConfig['mode']): void {
   const view = state.snapshot?.activeView;
   if (!view || view.mode === mode) return;
   void updateView({ mode });
+}
+
+export function togglePinnedCollapsed(): void {
+  const view = state.snapshot?.activeView;
+  if (!view) return;
+  void updateView({ pinnedCollapsed: !view.pinnedCollapsed });
 }
 
 export async function updateSettings(patch: Partial<LocalSettings>): Promise<void> {

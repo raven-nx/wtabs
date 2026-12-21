@@ -25,6 +25,7 @@ import {
   titleTooltip,
 } from '../texts';
 import RowActions from './RowActions.vue';
+import GroupPicker from './GroupPicker.vue';
 import MoveActions from './MoveActions.vue';
 import TabContextMenu from './TabContextMenu.vue';
 
@@ -39,6 +40,7 @@ const editGroupValue = ref('');
 const marquee = ref<{ left: number; top: number; width: number; height: number } | null>(null);
 let marqueeCleanup: (() => void) | null = null;
 const movePopoverOpen = ref(false);
+const groupPopoverOpen = ref(false);
 const contextMenu = ref<{ x: number; y: number; tabId: string; ids: string[] } | null>(null);
 const contextMenuData = computed(() => {
   const menu = contextMenu.value;
@@ -112,12 +114,20 @@ function onRowClick(event: MouseEvent, tab: TabRecord): void {
 
 function toggleMovePopover(): void {
   contextMenu.value = null;
+  groupPopoverOpen.value = false;
   movePopoverOpen.value = !movePopoverOpen.value;
+}
+
+function toggleGroupPopover(): void {
+  contextMenu.value = null;
+  movePopoverOpen.value = false;
+  groupPopoverOpen.value = !groupPopoverOpen.value;
 }
 
 function onRowContextMenu(event: MouseEvent, tab: TabRecord): void {
   event.preventDefault();
   movePopoverOpen.value = false;
+  groupPopoverOpen.value = false;
   if (!state.selected.has(tab.id)) {
     store.selectTab(tab.id);
   }
@@ -137,17 +147,19 @@ function onContextRename(tab: TabRecord): void {
 function closeTransient(): void {
   contextMenu.value = null;
   movePopoverOpen.value = false;
+  groupPopoverOpen.value = false;
 }
 
 function onWindowMouseDown(event: MouseEvent): void {
   const target = event.target as HTMLElement | null;
   if (movePopoverOpen.value && !target?.closest('.sel-move')) movePopoverOpen.value = false;
+  if (groupPopoverOpen.value && !target?.closest('.sel-group')) groupPopoverOpen.value = false;
   if (contextMenu.value && !target?.closest('.ctx-menu')) contextMenu.value = null;
 }
 
 function onWindowKeyDown(event: KeyboardEvent): void {
   if (event.key !== 'Escape') return;
-  if (contextMenu.value || movePopoverOpen.value) {
+  if (contextMenu.value || movePopoverOpen.value || groupPopoverOpen.value) {
     event.preventDefault();
     event.stopImmediatePropagation();
     closeTransient();
@@ -155,7 +167,10 @@ function onWindowKeyDown(event: KeyboardEvent): void {
 }
 
 watch(selectedIds, (ids) => {
-  if (ids.length === 0) movePopoverOpen.value = false;
+  if (ids.length === 0) {
+    movePopoverOpen.value = false;
+    groupPopoverOpen.value = false;
+  }
 });
 
 // ---------- Drag & drop ----------
@@ -437,7 +452,11 @@ function onListMouseDown(event: MouseEvent): void {
   if (event.button !== 0) return;
   const target = event.target as HTMLElement | null;
   if (!target) return;
-  if (target.closest('[data-tab-id], .group-head, button, input, a, select, textarea, .palette, .pane-empty')) {
+  if (
+    target.closest(
+      '[data-tab-id], .group-head, .section-row, .pinned-gap, button, input, a, select, textarea, .palette, .pane-empty',
+    )
+  ) {
     return;
   }
   colorPickerGroupId.value = null;
@@ -668,6 +687,21 @@ function onPaneKeydown(event: KeyboardEvent): void {
         <button type="button" class="sel-btn" :title="t.selCopy" @click="store.copyLinks(selectedIds)">
           ⧉ <span>{{ t.selCopy }}</span>
         </button>
+        <div class="sel-group">
+          <button
+            type="button"
+            class="sel-btn"
+            :class="{ 'is-on': groupPopoverOpen }"
+            :title="t.moveToGroupHint"
+            :aria-expanded="groupPopoverOpen"
+            @click="toggleGroupPopover"
+          >
+            📁 <span>{{ t.moveToGroup }}</span> ▾
+          </button>
+          <div v-if="groupPopoverOpen" class="sel-popover" role="dialog" :aria-label="t.moveToGroup">
+            <GroupPicker :ids="selectedIds" @done="groupPopoverOpen = false" />
+          </div>
+        </div>
         <div class="sel-move">
           <button
             type="button"
@@ -698,7 +732,7 @@ function onPaneKeydown(event: KeyboardEvent): void {
           :aria-label="t.selClear"
           @click="store.clearSelection()"
         >
-          ×
+          ⊘
         </button>
       </div>
     </div>
@@ -736,9 +770,22 @@ function onPaneKeydown(event: KeyboardEvent): void {
         <template v-for="item in model.items" :key="item.key">
           <!-- Секция «Закреплённые» -->
           <div v-if="item.kind === 'section'" class="section-row">
+            <button
+              type="button"
+              class="section-toggle"
+              :title="item.collapsed ? t.pinnedExpand : t.pinnedCollapse"
+              :aria-label="item.collapsed ? t.pinnedExpand : t.pinnedCollapse"
+              :aria-expanded="!item.collapsed"
+              @click="store.togglePinnedCollapsed()"
+            >
+              {{ item.collapsed ? '▸' : '▾' }}
+            </button>
             <span aria-hidden="true">📌</span>
             <span>{{ pinnedSectionLabel(item.count) }}</span>
           </div>
+
+          <!-- Отступ-разделитель между закреплёнными и верхним уровнем -->
+          <div v-else-if="item.kind === 'pinned-gap'" class="pinned-gap" aria-hidden="true"></div>
 
           <!-- Заголовок группы -->
           <div
@@ -1187,6 +1234,7 @@ function onPaneKeydown(event: KeyboardEvent): void {
   line-height: 1;
 }
 
+.sel-group,
 .sel-move {
   position: relative;
 }
@@ -1196,6 +1244,9 @@ function onPaneKeydown(event: KeyboardEvent): void {
   top: calc(100% + var(--wt-sp-2));
   left: 0;
   z-index: calc(var(--wt-z-drawer) - 1);
+  max-height: min(360px, 60vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--wt-sp-4);
   background: var(--wt-surface);
   border: 1px solid var(--wt-border-strong);
@@ -1390,6 +1441,11 @@ function onPaneKeydown(event: KeyboardEvent): void {
   opacity: 0;
 }
 
+.row:hover :deep(.drag-handle),
+.row.is-dragging :deep(.drag-handle) {
+  opacity: 1;
+}
+
 .row:hover :deep(.btn-switch),
 .row:hover :deep(.btn-open),
 .row:hover :deep(.btn-copy),
@@ -1510,6 +1566,34 @@ function onPaneKeydown(event: KeyboardEvent): void {
   font-weight: 700;
   letter-spacing: 0.03em;
   text-transform: uppercase;
+}
+
+.section-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--wt-row-action);
+  height: var(--wt-row-action);
+  margin-left: calc(-1 * var(--wt-sp-3));
+  padding: 0;
+  border: 0;
+  border-radius: var(--wt-radius-sm);
+  background: transparent;
+  color: var(--wt-muted);
+  font-size: var(--wt-font-size-sm);
+  cursor: pointer;
+}
+
+.section-toggle:hover {
+  background: var(--wt-border);
+  color: var(--wt-text);
+}
+
+.pinned-gap {
+  height: var(--wt-sp-5);
+  background: var(--wt-bg);
+  border-bottom: 1px solid var(--wt-border);
 }
 
 .group-block {

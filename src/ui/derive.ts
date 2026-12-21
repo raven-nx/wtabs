@@ -14,7 +14,8 @@ import type {
 } from '../core/types';
 
 export type PaneItem =
-  | { kind: 'section'; key: string; label: string; count: number }
+  | { kind: 'section'; key: string; label: string; count: number; collapsed: boolean }
+  | { kind: 'pinned-gap'; key: string }
   | { kind: 'group'; key: string; group: TabGroup; count: number }
   | { kind: 'tab'; key: string; tab: TabRecord; missing: boolean; inGroup: boolean }
   | { kind: 'group-empty'; key: string; groupId: string };
@@ -57,10 +58,12 @@ type TopEntry =
 export function buildPaneModel(
   snapshot: Pick<Snapshot, 'tabs' | 'groups' | 'fields' | 'missingIds'>,
   search: string,
+  options?: { pinnedCollapsed?: boolean },
 ): PaneModel {
   const { tabs, groups, fields } = snapshot;
   const query = search.trim().toLowerCase();
   const hasQuery = query.length > 0;
+  const pinnedCollapsed = options?.pinnedCollapsed ?? false;
   const groupsById = new Map(groups.map((g) => [g.id, g]));
   const missingIds = new Set(snapshot.missingIds);
 
@@ -80,12 +83,23 @@ export function buildPaneModel(
   const missingOf = (tab: TabRecord): boolean => missingIds.has(tab.id) || false;
 
   const pinned = sortByKey(tabs.filter((t) => t.pinned)).filter(isMatch);
+  let pinnedGapIndex: number | null = null;
   if (pinned.length > 0) {
-    items.push({ kind: 'section', key: 'section:pinned', label: 'pinned', count: pinned.length });
-    for (const tab of pinned) {
-      items.push({ kind: 'tab', key: `tab:${tab.id}`, tab, missing: missingOf(tab), inGroup: false });
-      visibleIds.push(tab.id);
+    const showPinned = hasQuery || !pinnedCollapsed;
+    items.push({
+      kind: 'section',
+      key: 'section:pinned',
+      label: 'pinned',
+      count: pinned.length,
+      collapsed: pinnedCollapsed && !hasQuery,
+    });
+    if (showPinned) {
+      for (const tab of pinned) {
+        items.push({ kind: 'tab', key: `tab:${tab.id}`, tab, missing: missingOf(tab), inGroup: false });
+        visibleIds.push(tab.id);
+      }
     }
+    pinnedGapIndex = items.length;
   }
 
   const unpinned = tabs.filter((t) => !t.pinned);
@@ -125,6 +139,11 @@ export function buildPaneModel(
         }
       }
     }
+  }
+
+  // Отступ-разделитель — только если ниже секции закреплённых реально есть что показать.
+  if (pinnedGapIndex !== null && items.length > pinnedGapIndex) {
+    items.splice(pinnedGapIndex, 0, { kind: 'pinned-gap', key: 'pinned-gap' });
   }
 
   return {

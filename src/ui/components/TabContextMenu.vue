@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import type { TabRecord } from '../../core/types';
 import { state } from '../store';
 import * as store from '../store';
 import { t } from '../texts';
+import GroupPicker from './GroupPicker.vue';
 import MoveActions from './MoveActions.vue';
 
 const props = defineProps<{
@@ -21,6 +22,7 @@ const emit = defineEmits<{
 
 const menuEl = ref<HTMLElement | null>(null);
 const pos = ref({ left: props.x, top: props.y });
+const groupOpen = ref(false);
 const moveOpen = ref(false);
 
 const selectedTabs = computed<TabRecord[]>(() => {
@@ -38,18 +40,46 @@ const allPinned = computed(
 );
 const menuStyle = computed(() => ({ left: `${pos.value.left}px`, top: `${pos.value.top}px` }));
 
+function reposition(): void {
+  const el = menuEl.value;
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  const pad = 8;
+  pos.value = {
+    left: Math.max(pad, Math.min(props.x, window.innerWidth - rect.width - pad)),
+    top: Math.max(pad, Math.min(props.y, window.innerHeight - rect.height - pad)),
+  };
+}
+
 onMounted(() => {
-  void nextTick(() => {
-    const el = menuEl.value;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const pad = 8;
-    pos.value = {
-      left: Math.max(pad, Math.min(props.x, window.innerWidth - rect.width - pad)),
-      top: Math.max(pad, Math.min(props.y, window.innerHeight - rect.height - pad)),
-    };
-  });
+  void nextTick(reposition);
 });
+
+watch([groupOpen, moveOpen], () => {
+  void nextTick(reposition);
+});
+
+function toggleGroup(): void {
+  groupOpen.value = !groupOpen.value;
+  if (groupOpen.value) moveOpen.value = false;
+}
+
+function openGroup(): void {
+  if (groupOpen.value) return;
+  groupOpen.value = true;
+  moveOpen.value = false;
+}
+
+function toggleMove(): void {
+  moveOpen.value = !moveOpen.value;
+  if (moveOpen.value) groupOpen.value = false;
+}
+
+function openMove(): void {
+  if (moveOpen.value) return;
+  moveOpen.value = true;
+  groupOpen.value = false;
+}
 
 function run(action: () => void | Promise<void>): void {
   emit('close');
@@ -99,16 +129,34 @@ function requestRename(): void {
       type="button"
       class="ctx-item"
       role="menuitem"
+      :aria-expanded="groupOpen"
+      @click="toggleGroup"
+      @mouseenter="openGroup"
+    >
+      <span class="ctx-ico" aria-hidden="true">📁</span>
+      <span class="ctx-label">{{ t.moveToGroup }}</span>
+      <span class="ctx-arrow" aria-hidden="true">{{ groupOpen ? '▾' : '▸' }}</span>
+    </button>
+    <div v-if="groupOpen" class="ctx-sub">
+      <GroupPicker :ids="ids" @done="emit('close')" />
+    </div>
+
+    <div class="ctx-sep" role="separator"></div>
+
+    <button
+      type="button"
+      class="ctx-item"
+      role="menuitem"
       :aria-expanded="moveOpen"
-      @click="moveOpen = !moveOpen"
-      @mouseenter="moveOpen = true"
+      @click="toggleMove"
+      @mouseenter="openMove"
     >
       <span class="ctx-ico" aria-hidden="true">↕</span>
       <span class="ctx-label">{{ t.ctxMove }}</span>
       <span class="ctx-arrow" aria-hidden="true">{{ moveOpen ? '▾' : '▸' }}</span>
     </button>
     <div v-if="moveOpen" class="ctx-sub">
-      <MoveActions :ids="ids" @done="emit('close')" />
+      <MoveActions :ids="ids" :context-tab-id="tab.id" @done="emit('close')" />
     </div>
 
     <div class="ctx-sep" role="separator"></div>
@@ -174,6 +222,7 @@ function requestRename(): void {
   max-width: calc(var(--wt-sidebar-w) * 1.6);
   max-height: calc(100vh - 2 * var(--wt-sp-4));
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--wt-sp-2);
   background: var(--wt-surface);
   border: 1px solid var(--wt-border-strong);
@@ -242,6 +291,9 @@ function requestRename(): void {
 }
 
 .ctx-sub {
+  max-height: min(360px, 55vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--wt-sp-2) var(--wt-sp-3) var(--wt-sp-3);
   margin: var(--wt-sp-1) 0;
   border-radius: var(--wt-radius-sm);

@@ -102,6 +102,8 @@ export const t = {
 
   // Панель базы
   pinnedSection: 'Закреплённые',
+  pinnedCollapse: 'Свернуть закреплённые',
+  pinnedExpand: 'Развернуть закреплённые',
   compact: 'Компактно',
   expanded: 'Расширенно',
   viewModeAria: 'Режим отображения',
@@ -157,11 +159,11 @@ export const t = {
   moveEnd: 'В конец',
   moveContainer: 'Контейнер',
   moveToPinned: 'В закреплённые',
-  moveToTopStart: 'На верхний уровень — в начало',
-  moveToTopEnd: 'На верхний уровень — в конец',
+  moveGroup: 'Группа',
   moveToGroup: 'В группу',
   moveGroupsEmpty: 'Групп пока нет',
   moveToGroupHint: 'Переместить в группу',
+  dragHandleHint: 'Перетащить',
 
   // Контекстное меню записи
   ctxMove: 'Переместить',
@@ -199,7 +201,6 @@ export const t = {
   exportHint: 'Сохраняет все сессии, записи, группы, поля и корзину в один файл.',
   importLabel: 'Импортировать из JSON',
   importHint: 'Загружает резервную копию WTabs. Текущие данные заменяются содержимым файла.',
-  versionPrefix: 'WTabs',
   storageNote: 'Все данные хранятся локально в браузере. Расширение не использует сеть.',
 
   // Диалоги

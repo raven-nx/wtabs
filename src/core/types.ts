@@ -52,6 +52,8 @@ export interface ViewConfig {
   visibleFields: string[];
   fieldWidths: Record<string, number>;
   sort: SortConfig | null;
+  /** Секция «Закреплённые» свёрнута в панели сессии. */
+  pinnedCollapsed: boolean;
 }
 
 export interface Session {

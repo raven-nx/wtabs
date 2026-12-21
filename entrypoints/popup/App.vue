@@ -6,6 +6,7 @@ import { openAppPage } from '../../src/ui/navigation';
 import { activeSession, errorText, state, toast } from '../../src/ui/store';
 import * as store from '../../src/ui/store';
 import { t } from '../../src/ui/texts';
+import { APP_VERSION } from '../../src/shared/defaults';
 
 const POPUP_MAX_RESULTS = 8;
 
@@ -41,6 +42,8 @@ const pendingTarget = computed(
   () => sessions.value.find((item) => item.id === pendingSwitchId.value) ?? null,
 );
 
+// В попапе закреплённые всегда показываются: это быстрый список всех вкладок,
+// а не панель сессии со сворачиваемой секцией.
 const model = computed(() => (snap.value ? buildPaneModel(snap.value, query.value) : null));
 const tabsById = computed(
   () => new Map((state.snapshot?.tabs ?? []).map((tab) => [tab.id, tab] as const)),
@@ -134,6 +137,7 @@ onMounted(() => {
       <div class="pop-brand">
         <span class="pop-mark" aria-hidden="true">W</span>
         <span class="pop-name">{{ t.brand }}</span>
+        <span class="pop-version">v{{ APP_VERSION }}</span>
       </div>
       <select
         v-if="sessions.length > 0"
@@ -352,6 +356,12 @@ onMounted(() => {
 .pop-name {
   font-size: var(--wt-font-size-lg);
   font-weight: 700;
+}
+
+.pop-version {
+  font-size: var(--wt-font-size-xs);
+  font-weight: 500;
+  color: var(--wt-muted);
 }
 
 .pop-session {

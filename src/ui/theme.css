@@ -75,7 +75,7 @@
   --wt-badge-h: 18px;
   --wt-trash-dot: 6px;
   --wt-row-icon-w: 30px;
-  --wt-row-actions-w: 212px;
+  --wt-row-actions-w: 236px;
   --wt-row-action: 22px;
   --wt-group-chip: 10px;
   --wt-palette-cols: 9;
@@ -189,6 +189,24 @@ textarea {
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--wt-border-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: var(--wt-sp-4);
+  height: var(--wt-sp-4);
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--wt-border-strong);
+  border-radius: var(--wt-radius);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--wt-muted);
 }
 
 /* ---------- Общие классы (только через токены) ---------- */

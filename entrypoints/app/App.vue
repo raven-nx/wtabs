@@ -10,6 +10,7 @@ import SettingsDrawer from '../../src/ui/components/SettingsDrawer.vue';
 import SwitchDialog from '../../src/ui/components/SwitchDialog.vue';
 import TabPane from '../../src/ui/components/TabPane.vue';
 import TrashDrawer from '../../src/ui/components/TrashDrawer.vue';
+import { APP_VERSION } from '../../src/shared/defaults';
 import { state } from '../../src/ui/store';
 import * as store from '../../src/ui/store';
 import { THEME_LABELS, recordsCount, t } from '../../src/ui/texts';
@@ -198,6 +199,7 @@ onBeforeUnmount(() => {
       <div class="brand" :title="t.brand">
         <span class="brand-mark" aria-hidden="true">W</span>
         <span class="brand-name">{{ t.brand }}</span>
+        <span class="brand-version">v{{ APP_VERSION }}</span>
       </div>
 
       <select
@@ -435,6 +437,12 @@ onBeforeUnmount(() => {
   font-size: var(--wt-font-size-lg);
   font-weight: 700;
   letter-spacing: 0.01em;
+}
+
+.brand-version {
+  font-size: var(--wt-font-size-xs);
+  font-weight: 500;
+  color: var(--wt-muted);
 }
 
 .session-select {

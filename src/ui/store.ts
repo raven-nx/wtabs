@@ -27,8 +27,10 @@ import {
   selectAll,
 } from '../core/selection';
 import type { ClickModifiers } from '../core/selection';
+import { MAX_IMPORT_FILE_BYTES } from '../core/import';
 import { buildPaneModel } from './derive';
 import type { PaneModel } from './derive';
+import { BackupBytesError, decodeBackupBytes, gzipBytes, isGzipSupported } from './export-bytes';
 import { rpc, RpcCallError } from './rpc-client';
 import {
   applyReportHeadline,
@@ -756,17 +758,16 @@ function pad2(n: number): string {
   return n < 10 ? `0${n}` : String(n);
 }
 
-export function backupFileName(date: Date): string {
+export function backupFileName(date: Date, gzip = false): string {
   const y = date.getFullYear();
   const m = pad2(date.getMonth() + 1);
   const d = pad2(date.getDate());
   const hh = pad2(date.getHours());
   const mm = pad2(date.getMinutes());
-  return `wtabs-backup-${y}-${m}-${d}_${hh}${mm}.json`;
+  return `wtabs-backup-${y}-${m}-${d}_${hh}${mm}.${gzip ? 'json.gz' : 'json'}`;
 }
 
-function downloadJson(file: ExportFile, fileName: string): void {
-  const blob = new Blob([JSON.stringify(file)], { type: 'application/json' });
+function downloadBlob(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -778,12 +779,29 @@ function downloadJson(file: ExportFile, fileName: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
+function downloadJson(file: ExportFile, fileName: string): void {
+  const blob = new Blob([JSON.stringify(file)], { type: 'application/json' });
+  downloadBlob(blob, fileName);
+}
+
 export async function exportData(): Promise<void> {
   if (state.busy) return;
   state.busy = 'export';
   try {
-    const includeTrash = state.snapshot?.settings.includeTrashInExport ?? true;
+    const settings = state.snapshot?.settings;
+    const includeTrash = settings?.includeTrashInExport ?? true;
     const file = await rpc.call<ExportFile>('exportData', { includeTrash }, 60_000);
+    if (settings?.compressExport && isGzipSupported()) {
+      try {
+        const gz = await gzipBytes(new TextEncoder().encode(JSON.stringify(file)));
+        const name = backupFileName(new Date(), true);
+        downloadBlob(new Blob([new Uint8Array(gz)], { type: 'application/gzip' }), name);
+        toast('success', `Файл резервной копии сохранён: ${name}.`);
+        return;
+      } catch {
+        toast('error', t.exportGzipFailed);
+      }
+    }
     const name = backupFileName(new Date());
     downloadJson(file, name);
     toast('success', `Файл резервной копии сохранён: ${name}.`);
@@ -792,6 +810,26 @@ export async function exportData(): Promise<void> {
   } finally {
     state.busy = null;
   }
+}
+
+export async function prepareImportFromFile(file: File): Promise<void> {
+  if (file.size > MAX_IMPORT_FILE_BYTES) {
+    toast('error', t.importFileTooLarge);
+    return;
+  }
+  let text: string;
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    text = await decodeBackupBytes(bytes, MAX_IMPORT_FILE_BYTES);
+  } catch (error) {
+    if (error instanceof BackupBytesError) {
+      toast('error', error.code === 'TOO_LARGE' ? t.importUnpackedTooLarge : t.importGzipInvalid);
+    } else {
+      toast('error', t.importReadFailed);
+    }
+    return;
+  }
+  prepareImportFromText(text, file.name);
 }
 
 export function prepareImportFromText(text: string, fileName: string): void {

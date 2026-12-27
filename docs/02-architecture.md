@@ -538,6 +538,14 @@ interface BrowserAdapter {
   (`id === "${entityType}:${entityId}"`). Лимиты: размер файла ≤ 50 МБ
   (`MAX_IMPORT_FILE_BYTES`, проверяется в UI до чтения файла) и не более 200 000 сущностей
   (`MAX_IMPORT_ENTITIES`, включая вложенные снимки корзины); превышение → `IMPORT_INVALID`.
+- Транспортное сжатие экспорта (`LocalSettings.compressExport`, по умолчанию `false`): UI
+  сериализует `ExportFileV2` компактно, кодирует в UTF-8 и сжимает через
+  `CompressionStream('gzip')` (`src/ui/export-bytes.ts`), сохраняя `.json.gz` с MIME
+  `application/gzip`; при ошибке сжатия — тост и fallback на обычный `.json`. Импорт читает
+  `file.arrayBuffer()` и определяет gzip только по сигнатуре `0x1f 0x8b` (не по расширению),
+  распаковывает через `DecompressionStream('gzip')` с лимитом `MAX_IMPORT_FILE_BYTES`;
+  повреждённый gzip или превышение распакованного лимита отклоняются до записи в БД. Конверт,
+  `schemaVersion: 2` и содержимое `data` не меняются; `compressExport` в экспорт не попадает.
 - `TabRecord.url` со схемой `javascript:` или `data:` (без учёта регистра/пробелов) при импорте
   отбрасывается (в `tabs` и `trash[].tabs`), `faviconUrl` с `data:` молча заменяется на `null`.
   Неизвестные поля игнорируются, битые сущности пропускаются с подсчётом в `skipped` (файл
@@ -549,7 +557,8 @@ interface BrowserAdapter {
   только из Service Worker.
 - Никаких `eval`, `new Function`, удалённых скриптов, внешних шрифтов и CDN.
 - Экспорт не включает runtime-привязки, `activeSessionId`, настройки устройства (включая
-  `includeTrashInExport`); файл записывается компактно (без отступов).
+  `includeTrashInExport` и `compressExport`); файл записывается компактно (без отступов), а
+  gzip-сжатие является только транспортом и не меняет формат.
 
 ## 2.13. Производительность
 

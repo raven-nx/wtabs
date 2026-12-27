@@ -1089,6 +1089,7 @@ export class WTabsService {
     if (p.paneLayout === 1 || p.paneLayout === 2) patch.paneLayout = p.paneLayout;
     if (typeof p.confirmApply === 'boolean') patch.confirmApply = p.confirmApply;
     if (typeof p.includeTrashInExport === 'boolean') patch.includeTrashInExport = p.includeTrashInExport;
+    if (typeof p.compressExport === 'boolean') patch.compressExport = p.compressExport;
     return repo.saveSettings(patch);
   }
 

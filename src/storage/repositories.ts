@@ -135,6 +135,8 @@ function sanitizeSettings(raw: unknown): LocalSettings {
       typeof src.includeTrashInExport === 'boolean'
         ? src.includeTrashInExport
         : DEFAULT_SETTINGS.includeTrashInExport,
+    compressExport:
+      typeof src.compressExport === 'boolean' ? src.compressExport : DEFAULT_SETTINGS.compressExport,
   };
 }
 

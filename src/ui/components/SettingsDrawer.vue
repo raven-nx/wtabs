@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { MAX_IMPORT_FILE_BYTES } from '../../core/import';
 import type { LocalSettings } from '../../core/types';
 import { APP_VERSION } from '../../shared/defaults';
+import { isGzipSupported } from '../export-bytes';
 import { state } from '../store';
 import * as store from '../store';
 import { DISPLAY_LABELS, KIT_LABELS, SWITCH_MODE_LABELS, THEME_LABELS, t } from '../texts';
 
 const settings = computed<LocalSettings | null>(() => state.snapshot?.settings ?? null);
 const fileInput = ref<HTMLInputElement | null>(null);
+const gzipSupported = isGzipSupported();
 
 const THEMES: ReadonlyArray<LocalSettings['theme']> = ['system', 'light', 'dark'];
 const KITS: ReadonlyArray<LocalSettings['uiKit']> = ['flat', 'contrast'];
@@ -41,6 +42,11 @@ function onIncludeTrashChange(event: Event): void {
   void store.updateSettings({ includeTrashInExport: (event.target as HTMLInputElement).checked });
 }
 
+function onCompressExportChange(event: Event): void {
+  if (!gzipSupported) return;
+  void store.updateSettings({ compressExport: (event.target as HTMLInputElement).checked });
+}
+
 function pickImportFile(): void {
   fileInput.value?.click();
 }
@@ -50,16 +56,7 @@ async function onFileChange(event: Event): Promise<void> {
   const file = input.files?.[0];
   input.value = '';
   if (!file) return;
-  if (file.size > MAX_IMPORT_FILE_BYTES) {
-    store.toast('error', t.importFileTooLarge);
-    return;
-  }
-  try {
-    const text = await file.text();
-    store.prepareImportFromText(text, file.name);
-  } catch {
-    store.toast('error', 'Не удалось прочитать файл.');
-  }
+  await store.prepareImportFromFile(file);
 }
 </script>
 
@@ -161,7 +158,7 @@ async function onFileChange(event: Event): Promise<void> {
               ref="fileInput"
               class="file-input"
               type="file"
-              accept=".json,application/json"
+              accept=".json,.gz,.json.gz,application/json,application/gzip"
               tabindex="-1"
               aria-hidden="true"
               @change="onFileChange"
@@ -175,6 +172,16 @@ async function onFileChange(event: Event): Promise<void> {
             />
             <span>{{ t.includeTrashInExportLabel }}</span>
           </label>
+          <label class="wt-check" :class="{ 'is-disabled': !gzipSupported }">
+            <input
+              type="checkbox"
+              :checked="gzipSupported && settings.compressExport"
+              :disabled="!gzipSupported"
+              @change="onCompressExportChange"
+            />
+            <span>{{ t.compressExportLabel }}</span>
+          </label>
+          <div v-if="!gzipSupported" class="hint wt-muted">{{ t.compressExportUnsupported }}</div>
           <div class="hint wt-muted">{{ t.exportHint }}</div>
           <div class="hint wt-muted">{{ t.importHint }}</div>
         </section>
@@ -289,6 +296,11 @@ async function onFileChange(event: Event): Promise<void> {
   display: flex;
   flex-wrap: wrap;
   gap: var(--wt-sp-4);
+}
+
+.wt-check.is-disabled {
+  cursor: not-allowed;
+  color: var(--wt-muted);
 }
 
 .file-input {

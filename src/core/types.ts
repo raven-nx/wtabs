@@ -162,6 +162,8 @@ export interface LocalSettings {
   confirmApply: boolean;
   /** Включать корзину в файл резервной копии (локальная настройка, не экспортируется). */
   includeTrashInExport: boolean;
+  /** Сжимать файл резервной копии gzip (локальная настройка, не экспортируется). */
+  compressExport: boolean;
 }
 
 export type SessionSwitchMode = LocalSettings['sessionSwitchMode'];

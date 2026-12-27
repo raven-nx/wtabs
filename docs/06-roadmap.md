@@ -249,6 +249,28 @@ Google Drive / WebDAV) поверх формата экспорта, шифро�
   выполнялась; версия приложения и `CHANGELOG` не менялись, формат экспорта
   (`schemaVersion` = 2), схема IndexedDB и политика автоочистки корзины не менялись.
 
+**Ветка `feat/export-gzip` (от актуальной `main`):**
+- **OPT-07 выполнено:** опциональное gzip-сжатие экспорта без новых зависимостей. Локальная
+  настройка `LocalSettings.compressExport` (по умолчанию `false`, в экспорт не попадает,
+  whitelist в `updateSettings`, санитизация в `sanitizeSettings`) и чекбокс «Сжимать файл
+  (gzip)» в секции «Данные» (блокируется с подсказкой, если нет
+  `CompressionStream`/`DecompressionStream`). Чистый модуль `src/ui/export-bytes.ts`:
+  `isGzipBytes` (сигнатура `0x1f 0x8b`), `gzipBytes` (`CompressionStream('gzip')`),
+  `gunzipBytes` (`DecompressionStream('gzip')` с лимитом распаковки, прерывание при превышении),
+  `decodeBackupBytes` (автоопределение по сигнатуре). При `compressExport = true` экспорт
+  сохраняет компактный `ExportFileV2` как `wtabs-backup-YYYY-MM-DD_HHMM.json.gz`
+  (`application/gzip`); при ошибке сжатия — тост и fallback на обычный `.json`. Импорт читает
+  `file.arrayBuffer()` (размер проверяется до чтения), распознаёт gzip по сигнатуре, а не по
+  расширению, распаковывает с лимитом `MAX_IMPORT_FILE_BYTES` (защита от zip-бомб); ошибки
+  распаковки/лимита — понятный тост без изменения БД; далее прежний `prepareImportFromText`.
+  Конверт, `schemaVersion: 2`, схема IDB, `includeTrashInExport` и поведение OPT-01…OPT-06 не
+  менялись. Новые тесты: `tests/export-bytes.test.ts` (9 тестов) и `tests/settings.test.ts`
+  (5 тестов, включая gzip-транспорт `exportData`/`importData` с `includeTrash = false`); все
+  тесты зелёные — 157 тестов в 16 файлах. Документация обновлена: `docs/03-data-model.md`
+  §3.6/3.7, `docs/02-architecture.md` §2.12, `docs/04-functional-spec.md` FR-SYNC-1/2,
+  `docs/05-ui-spec.md` (настройки), `docs/06-roadmap.md`. Версия приложения и `CHANGELOG` не
+  менялись; OPT-01…OPT-06 не затрагивались.
+
 **Изменения v0.2.3:**
 - исправлен баг дублированных пустых групп: при Pull без действующих привязок групп
   (`storage.session` очищается при перезапуске браузера/обновлении расширения) live-группа

@@ -228,6 +228,27 @@ Google Drive / WebDAV) поверх формата экспорта, шифро�
   версия приложения, `CHANGELOG`, формат экспорта (`schemaVersion` = 2) и политика автоочистки
   корзины не менялись.
 
+**Ветка `feat/rebalance-sort-keys` (от актуальной `main`):**
+- **OPT-06 выполнено:** перебалансировка fractional-ключей. `src/core/order.ts`:
+  `MAX_SORT_KEY_LENGTH = 32`, `needsRebalance(items, maxLength)` (дубль `sortKey` или длина
+  больше порога), `planRebalance` (алиас `rebalanceKeys`) — чистая функция, сортирует по
+  `sortKey` (при равенстве — `id`), назначает последовательные короткие ключи
+  `keysBetween(null, null, n)` и возвращает только изменившиеся пары `{ id, sortKey }`.
+  `src/service/service.ts`: приватный `rebalanceSessionIfNeeded(sessionId)` перебалансирует
+  контейнеры сессии — закреплённые (`pinned && groupId === null`), верхний уровень
+  (незакреплённые `groupId === null` + все группы, общее пространство ключей) и записи каждой
+  группы; изменённые сущности пишутся одной `readwrite`-транзакцией с `updatedAt = Date.now()`
+  только для изменённых, без изменений — в БД не пишет. Вызывается после `moveTabs` и
+  `captureInternal` (Pull, включая `switchSession` и `apply` с `addNewLive = true`) внутри
+  очереди `enqueue`; при коротких уникальных ключах — no-op. RPC-контракты и отчёты
+  `MoveReport`/`CaptureReport` не менялись. Тесты: расширен `tests/order.test.ts` (+5 тестов,
+  всего 11) и добавлен `tests/service-rebalance.test.ts` (4 интеграционных теста на
+  `fake-indexeddb`: `moveTabs`, Pull с длинными ключами, no-op при коротких ключах); все тесты
+  зелёные — 143 теста в 14 файлах. Документация обновлена: `docs/03-data-model.md` §3.3/3.4,
+  `docs/02-architecture.md` §2.3/2.5/2.6/2.7/2.9/2.13, `docs/06-roadmap.md`. OPT-07 не
+  выполнялась; версия приложения и `CHANGELOG` не менялись, формат экспорта
+  (`schemaVersion` = 2), схема IndexedDB и политика автоочистки корзины не менялись.
+
 **Изменения v0.2.3:**
 - исправлен баг дублированных пустых групп: при Pull без действующих привязок групп
   (`storage.session` очищается при перезапуске браузера/обновлении расширения) live-группа

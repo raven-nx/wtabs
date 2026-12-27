@@ -6,7 +6,11 @@ import {
   keyBefore,
   keyBetween,
   keysBetween,
+  MAX_SORT_KEY_LENGTH,
   maxKey,
+  needsRebalance,
+  planRebalance,
+  rebalanceKeys,
   sortByKey,
 } from '../src/core/order';
 
@@ -62,5 +66,81 @@ describe('order (fractional indexing)', () => {
       { id: 'c', sortKey: 'a0' },
     ]);
     expect(sorted.map((x) => x.id)).toEqual(['c', 'a', 'b']);
+  });
+});
+
+describe('needsRebalance и planRebalance', () => {
+  it('needsRebalance определяет короткие, длинные и дублирующиеся ключи', () => {
+    expect(MAX_SORT_KEY_LENGTH).toBe(32);
+    expect(needsRebalance([])).toBe(false);
+    expect(needsRebalance([{ sortKey: 'a0' }, { sortKey: 'a1' }])).toBe(false);
+    expect(needsRebalance([{ sortKey: 'a'.repeat(MAX_SORT_KEY_LENGTH) }])).toBe(false);
+    expect(needsRebalance([{ sortKey: 'a'.repeat(MAX_SORT_KEY_LENGTH + 1) }])).toBe(true);
+    expect(needsRebalance([{ sortKey: 'a0' }, { sortKey: 'a0' }])).toBe(true);
+    expect(needsRebalance([{ sortKey: 'a0' }, { sortKey: 'abcdef' }], 5)).toBe(true);
+  });
+
+  it('planRebalance возвращает пустой массив при отсутствии необходимости и не мутирует вход', () => {
+    const items = [
+      { id: 'a', sortKey: 'a0' },
+      { id: 'b', sortKey: 'a1' },
+    ];
+    const snapshot = JSON.stringify(items);
+    expect(planRebalance(items)).toEqual([]);
+    expect(JSON.stringify(items)).toBe(snapshot);
+  });
+
+  it('planRebalance сохраняет порядок, сортирует дубли по id и возвращает только изменения', () => {
+    const longKey = `a1${'9'.repeat(40)}`;
+    const items = [
+      { id: 't3', sortKey: longKey },
+      { id: 't2', sortKey: 'a1' },
+      { id: 't1', sortKey: 'a1' },
+      { id: 't4', sortKey: 'a0' },
+    ];
+    const expectedOrder = sortByKey(items).map((item) => item.id);
+    const changes = planRebalance(items);
+
+    expect(new Set(changes.map((change) => change.id))).toEqual(new Set(['t2', 't3']));
+    const changed = new Map(changes.map((change) => [change.id, change.sortKey]));
+    const after = items.map((item) => ({
+      id: item.id,
+      sortKey: changed.get(item.id) ?? item.sortKey,
+    }));
+    expect(sortByKey(after).map((item) => item.id)).toEqual(expectedOrder);
+    expect(after.every((item) => item.sortKey.length <= MAX_SORT_KEY_LENGTH)).toBe(true);
+    expect(needsRebalance(after)).toBe(false);
+    expect(items.find((item) => item.id === 't3')!.sortKey).toBe(longKey);
+  });
+
+  it('повторные вставки между соседями перебалансируются в короткие ключи без смены порядка', () => {
+    const ordered: Array<{ id: string; sortKey: string }> = [
+      { id: 'left', sortKey: 'a0' },
+      { id: 'right', sortKey: 'a1' },
+    ];
+    let index = 0;
+    while (!needsRebalance(ordered) && index < 300) {
+      const rightIndex = ordered.findIndex((item) => item.id === 'right');
+      const prev = rightIndex > 0 ? ordered[rightIndex - 1]!.sortKey : null;
+      const next = rightIndex >= 0 ? ordered[rightIndex]!.sortKey : null;
+      ordered.splice(rightIndex, 0, { id: `m${index}`, sortKey: keyBetween(prev, next) });
+      index += 1;
+    }
+    expect(needsRebalance(ordered)).toBe(true);
+    expect(ordered.some((item) => item.sortKey.length > MAX_SORT_KEY_LENGTH)).toBe(true);
+    const expectedOrder = sortByKey(ordered).map((item) => item.id);
+    const changes = planRebalance(ordered);
+    const changed = new Map(changes.map((change) => [change.id, change.sortKey]));
+    const after = ordered.map((item) => ({
+      id: item.id,
+      sortKey: changed.get(item.id) ?? item.sortKey,
+    }));
+    expect(after.every((item) => item.sortKey.length <= MAX_SORT_KEY_LENGTH)).toBe(true);
+    expect(sortByKey(after).map((item) => item.id)).toEqual(expectedOrder);
+    expect(needsRebalance(after)).toBe(false);
+  });
+
+  it('rebalanceKeys — алиас planRebalance', () => {
+    expect(rebalanceKeys).toBe(planRebalance);
   });
 });

@@ -1,5 +1,8 @@
 import { generateKeyBetween, generateNKeysBetween } from 'fractional-indexing';
 
+/** Порог длины sortKey: при превышении или дубле контейнер перебалансируется. */
+export const MAX_SORT_KEY_LENGTH = 32;
+
 /** Сравнение по sortKey (стабильное: при равенстве — по id). */
 export function compareBySortKey<T extends { sortKey: string; id?: string }>(a: T, b: T): number {
   if (a.sortKey < b.sortKey) return -1;
@@ -67,3 +70,44 @@ export function keyAtPosition(siblings: readonly { sortKey: string }[], index: n
   const next = clamped < sorted.length ? sorted[clamped]!.sortKey : null;
   return generateKeyBetween(prev, next);
 }
+
+/**
+ * Нужна ли перебалансировка контейнера: есть дубль sortKey или длина ключа
+ * больше `maxLength` (по умолчанию `MAX_SORT_KEY_LENGTH`).
+ */
+export function needsRebalance(
+  items: readonly { sortKey: string }[],
+  maxLength = MAX_SORT_KEY_LENGTH,
+): boolean {
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (item.sortKey.length > maxLength) return true;
+    if (seen.has(item.sortKey)) return true;
+    seen.add(item.sortKey);
+  }
+  return false;
+}
+
+/**
+ * План перебалансировки контейнера (чистая функция, вход не изменяется).
+ * Сортирует по `sortKey` (при равенстве — по `id`), назначает последовательные
+ * короткие ключи через `keysBetween(null, null, n)` и возвращает только пары
+ * `{ id, sortKey }`, у которых ключ изменился. Порядок элементов сохраняется.
+ */
+export function planRebalance<T extends { id: string; sortKey: string }>(
+  items: readonly T[],
+  maxLength = MAX_SORT_KEY_LENGTH,
+): Array<{ id: string; sortKey: string }> {
+  if (!needsRebalance(items, maxLength)) return [];
+  const sorted = sortByKey(items);
+  const keys = keysBetween(null, null, sorted.length);
+  const changes: Array<{ id: string; sortKey: string }> = [];
+  sorted.forEach((item, index) => {
+    const sortKey = keys[index]!;
+    if (sortKey !== item.sortKey) changes.push({ id: item.id, sortKey });
+  });
+  return changes;
+}
+
+/** Алиас `planRebalance` для совместимости с документацией. */
+export const rebalanceKeys = planRebalance;

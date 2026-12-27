@@ -32,6 +32,7 @@
 | [docs/05-ui-spec.md](docs/05-ui-spec.md) | Экраны, раскладка, попап, диалоги, выделение, drag&drop, темы и UI-киты, горячие клавиши |
 | [docs/06-roadmap.md](docs/06-roadmap.md) | Этапы M0–M4, backlog задач для ИИ, риски, Definition of Done |
 | [docs/07-ai-development-guide.md](docs/07-ai-development-guide.md) | Как вести разработку с ИИ: цикл, шаблоны промптов, частые ошибки |
+| [docs/08-optimization-plan.md](docs/08-optimization-plan.md) | План исправлений и оптимизации БД/экспорта: задачи OPT-01…OPT-07 для ИИ-агентов |
 | [AGENTS.md](AGENTS.md) | Обязательные правила для любого ИИ-агента, работающего в этом репозитории |
 
 Читать для новой задачи: `AGENTS.md` → нужный раздел спецификации → архитектуру/модель данных.

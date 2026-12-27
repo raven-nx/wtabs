@@ -1,13 +1,11 @@
 // Валидация и нормализация файла импорта WTabs. Чистое ядро: без браузерных API, DOM и IDB.
 // Правила — docs/03-data-model.md §3.7, план оптимизации OPT-01.
 
+import { migrateExportToCurrent } from './export-format';
+import type { ExportFileV2, ImportErrorCode } from './export-format';
 import { createDefaultView, fallbackTitle, isFieldType, SYSTEM_FIELDS } from './fields';
 import { assignSequentialKeys, compareBySortKey } from './order';
-import {
-  EXPORT_FORMAT,
-  EXPORT_SCHEMA_VERSION,
-  isGroupColor,
-} from './types';
+import { isGroupColor } from './types';
 import type {
   ExportData,
   FieldDef,
@@ -23,13 +21,13 @@ import type {
   ViewConfig,
 } from './types';
 
+export type { ImportErrorCode } from './export-format';
+
 export const MAX_IMPORT_FILE_BYTES = 50 * 1024 * 1024;
 export const MAX_IMPORT_ENTITIES = 200_000;
 
-export type ImportErrorCode = 'IMPORT_INVALID' | 'IMPORT_VERSION';
-
 export type NormalizedImport =
-  | { ok: true; data: ExportData; report: ImportReport }
+  | { ok: true; file: ExportFileV2; data: ExportData; report: ImportReport }
   | { ok: false; code: ImportErrorCode; message: string };
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -422,18 +420,11 @@ function countRawEntities(data: Record<string, unknown>): number {
 
 /** Проверка конверта и нормализация всех сущностей файла экспорта. */
 export function normalizeExportFile(raw: unknown): NormalizedImport {
-  const file = asObject(raw);
-  if (file.format !== EXPORT_FORMAT) {
-    return { ok: false, code: 'IMPORT_INVALID', message: 'Файл не является резервной копией WTabs' };
+  const migrated = migrateExportToCurrent(raw);
+  if ('error' in migrated) {
+    return { ok: false, code: migrated.error, message: migrated.message };
   }
-  if (file.schemaVersion !== EXPORT_SCHEMA_VERSION) {
-    return {
-      ok: false,
-      code: 'IMPORT_VERSION',
-      message: `Неподдерживаемая версия формата: ${String(file.schemaVersion)}. Ожидается ${EXPORT_SCHEMA_VERSION}.`,
-    };
-  }
-  const data = asObject(file.data);
+  const data = asObject(migrated.data);
   if (
     !Array.isArray(data.sessions) ||
     !Array.isArray(data.tabs) ||
@@ -543,9 +534,11 @@ export function normalizeExportFile(raw: unknown): NormalizedImport {
 
   normalizeSortKeyContainers(groups, tabs);
 
+  const normalizedData: ExportData = { sessions, groups, tabs, fields, trash, tombstones };
   return {
     ok: true,
-    data: { sessions, groups, tabs, fields, trash, tombstones },
+    file: { ...migrated, data: normalizedData },
+    data: normalizedData,
     report: {
       sessions: sessions.length,
       groups: groups.length,

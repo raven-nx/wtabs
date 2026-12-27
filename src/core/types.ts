@@ -160,6 +160,8 @@ export interface LocalSettings {
   sessionDisplay: 'list' | 'tabs';
   paneLayout: 1 | 2;
   confirmApply: boolean;
+  /** Включать корзину в файл резервной копии (локальная настройка, не экспортируется). */
+  includeTrashInExport: boolean;
 }
 
 export type SessionSwitchMode = LocalSettings['sessionSwitchMode'];
@@ -248,13 +250,12 @@ export interface ExportData {
   tombstones: Tombstone[];
 }
 
-export interface ExportFile {
-  format: 'wtabs-backup';
-  schemaVersion: 1;
-  exportedAt: number;
-  appVersion: string;
-  data: ExportData;
-}
-
-export const EXPORT_FORMAT = 'wtabs-backup' as const;
-export const EXPORT_SCHEMA_VERSION = 1 as const;
+// Формат экспорта и константы определены в export-format.ts; здесь — реэкспорт
+// для совместимости существующих импортов.
+export type {
+  ExportCounts,
+  ExportFile,
+  ExportFileV1,
+  ExportFileV2,
+} from './export-format';
+export { EXPORT_FORMAT, EXPORT_SCHEMA_VERSION } from './export-format';

@@ -277,6 +277,8 @@ interface LocalSettings {
   sessionDisplay: 'list' | 'tabs';
   paneLayout: 1 | 2;
   confirmApply: boolean;
+  /** Включать корзину в файл резервной копии (локально, не экспортируется). */
+  includeTrashInExport: boolean;
 }
 const DEFAULT_SETTINGS: LocalSettings = {
   theme: 'system',
@@ -285,6 +287,7 @@ const DEFAULT_SETTINGS: LocalSettings = {
   sessionDisplay: 'list',
   paneLayout: 1,
   confirmApply: true,
+  includeTrashInExport: true,
 };
 ```
 
@@ -343,12 +346,27 @@ UI сам строит `view` из `activeView`; локальные времен
 
 ## 3.7. Формат экспорта / импорта
 
+Текущая версия формата — **v2** (`EXPORT_FORMAT = 'wtabs-backup'`,
+`EXPORT_SCHEMA_VERSION = 2` в `src/core/export-format.ts`; `ExportFile` — алиас
+`ExportFileV2`). Файл записывается компактно: `JSON.stringify(file)` без отступов.
+
 ```json
 {
   "format": "wtabs-backup",
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "exportedAt": 1790000000000,
   "appVersion": "0.2.3",
+  "meta": {
+    "includeTrash": true,
+    "counts": {
+      "sessions": 1,
+      "groups": 1,
+      "tabs": 2,
+      "fields": 1,
+      "trash": 1,
+      "tombstones": 1
+    }
+  },
   "data": {
     "sessions": [],
     "groups": [],
@@ -360,19 +378,37 @@ UI сам строит `view` из `activeView`; локальные времен
 }
 ```
 
+- `data` — те же синхронизируемые коллекции (`sessions`, `groups`, `tabs`, `fields`, `trash`,
+  `tombstones`); `activeSessionId`, настройки устройства (включая `includeTrashInExport`) и
+  runtime в файл не попадают.
+- `meta.includeTrash` — признак того, запрошена ли корзина при экспорте. При
+  `includeTrash = false` сервис возвращает `data.trash = []` и `meta.includeTrash = false`;
+  `tombstones` включаются всегда.
+- `meta.counts` — справочные фактические количества сущностей в `data` (для предпросмотра).
+  При импорте авторитетны массивы `data`, счётчики пересчитываются; расхождение `meta.counts`
+  с длинами массивов ошибкой не является. Валидация v2: `meta` обязан быть объектом с
+  boolean `includeTrash` и числовыми `counts` (все шесть полей) — иначе `IMPORT_INVALID`.
+- Экспорт читает все шесть хранилищ IDB **одной readonly-транзакцией**; `sessions`/`groups`
+  упорядочены по `sortKey`, `tabs` — детерминированно (`sessionId`, затем `sortKey`, затем
+  `id`), `fields`/`trash`/`tombstones` — в исходном порядке чтения.
 - Имя файла: `wtabs-backup-YYYY-MM-DD_HHMM.json` (время — чтобы копии за один день не
-  перезаписывали друг друга).
-- В `data` только синхронизируемые хранилища; `activeSessionId`, настройки, runtime — нет.
+  перезаписывали друг друга); UI скачивает через Blob + `<a download>`.
+- Миграция **v1 → v2** (`migrateExport_1_to_2`, чистая функция): `data` не меняется,
+  `exportedAt`/`appVersion` сохраняются, добавляется
+  `meta = { includeTrash: data.trash.length > 0, counts по data }`.
+  `migrateExportToCurrent` / `normalizeExportFile` принимают v1 и v2; версия > 2 или нечисловая →
+  `IMPORT_VERSION`, неверный `format` → `IMPORT_INVALID`.
 - Favicon — как есть (строка URL); тяжёлые data-URL не генерируются намеренно. При импорте
   `faviconUrl`, начинающийся с `data:`, молча заменяется на `null` (не считается в `skipped`).
 - Импорт, режим **replace** (MVP):
   1. UI: перед чтением файла (`file.text()`) проверить размер: `file.size > 50 МБ`
      (`MAX_IMPORT_FILE_BYTES` в `src/core/import.ts`) → показать тост «Файл больше 50 МБ —
      импорт невозможен.», файл не читать. Затем прочитать и распарсить JSON; ошибка парсинга →
-     `IMPORT_INVALID`.
+     `IMPORT_INVALID`. Проверка версии в предпросмотре делегируется `migrateExportToCurrent`.
   2. Проверку конверта и нормализацию выполняет чистое ядро `normalizeExportFile`
-     (`src/core/import.ts`): `format === 'wtabs-backup'` → иначе `IMPORT_INVALID`;
-     поддерживаемый `schemaVersion` (сейчас 1) → иначе `IMPORT_VERSION`; наличие массивов
+     (`src/core/import.ts`): `migrateExportToCurrent` проверяет `format === 'wtabs-backup'` →
+     иначе `IMPORT_INVALID`; `schemaVersion` 1 (миграция v1 → v2) или 2 → иначе
+     `IMPORT_VERSION`; валидность `meta` у v2 → иначе `IMPORT_INVALID`; затем наличие массивов
      `sessions/tabs/groups` → иначе `IMPORT_INVALID`; общий лимит сущностей
      `MAX_IMPORT_ENTITIES = 200 000` (включая вложенные `trash[].groups/tabs`) → иначе
      `IMPORT_INVALID`.
@@ -414,8 +450,10 @@ UI сам строит `view` из `activeView`; локальные времен
   5. Сбросить runtime-привязки; `activeSessionId` = текущая, если она есть в новом наборе,
      иначе первая сессия или `null`.
   6. Вернуть `{ sessions, tabs, groups, fields, trash, skipped }`.
-- Экспорт: `getSnapshot`-независимый: читает все хранилища IDB, формирует JSON, UI скачивает
-  через Blob + `<a download>`.
+- Экспорт: `getSnapshot`-независимый; сервис `exportData(includeTrash)` читает все шесть
+  хранилищ IDB одной readonly-транзакцией, формирует `ExportFileV2` (компактный JSON), UI
+  скачивает через Blob + `<a download>`. Флаг `includeTrash` берётся из локальной настройки
+  `includeTrashInExport` (по умолчанию `true`).
 - Импорт, режим **merge** (v0.3, проектируется сейчас):
   - объединение по `id`; для сущностей с `updatedAt` побеждает запись с большим `updatedAt`
     (при равенстве — локальная);

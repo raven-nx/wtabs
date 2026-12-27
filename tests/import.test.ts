@@ -35,6 +35,28 @@ function makeFile(
   };
 }
 
+function makeV2File(
+  data: Record<string, unknown> = {},
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const base = makeFile(data);
+  const fullData = base.data as Record<string, unknown>;
+  const counts = {
+    sessions: (fullData.sessions as unknown[]).length,
+    groups: (fullData.groups as unknown[]).length,
+    tabs: (fullData.tabs as unknown[]).length,
+    fields: (fullData.fields as unknown[]).length,
+    trash: (fullData.trash as unknown[]).length,
+    tombstones: (fullData.tombstones as unknown[]).length,
+  };
+  return {
+    ...base,
+    schemaVersion: 2,
+    meta: { includeTrash: counts.trash > 0, counts },
+    ...overrides,
+  };
+}
+
 function rawSession(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return { id, name: `Сессия ${id}`, sortKey: 'a0', ...overrides };
 }
@@ -94,10 +116,75 @@ describe('import: константы и конверт файла', () => {
   });
 
   it('отклоняет неподдерживаемый schemaVersion с IMPORT_VERSION', () => {
-    for (const schemaVersion of [0, 2, 3, '1', null, undefined]) {
+    for (const schemaVersion of [0, 3, -1, 1.5, '1', null, undefined, Number.NaN]) {
       const result = normalizeExportFile(makeFile({}, { schemaVersion }));
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.code).toBe('IMPORT_VERSION');
+    }
+  });
+
+  it('принимает v2-файл с корректным meta', () => {
+    const result = okResult(
+      makeV2File({
+        sessions: [rawSession('s1')],
+        tabs: [rawTab('t1', 's1')],
+        tombstones: [{ id: 'tab:dead1', entityType: 'tab', entityId: 'dead1', deletedAt: 10 }],
+      }),
+    );
+    expect(result.report).toEqual({
+      sessions: 1,
+      groups: 0,
+      tabs: 1,
+      fields: 0,
+      trash: 0,
+      skipped: 0,
+    });
+    expect(result.file?.schemaVersion).toBe(2);
+    expect(result.data.tombstones).toHaveLength(1);
+  });
+
+  it('импортирует v1-файл после поднятия версии формата (через миграцию)', () => {
+    const result = okResult(
+      makeFile({
+        sessions: [rawSession('s1')],
+        tabs: [rawTab('t1', 's1')],
+        trash: [
+          {
+            id: 'b1',
+            originSessionId: 's1',
+            groups: [],
+            tabs: [rawTab('tt1', 's1')],
+          },
+        ],
+      }),
+    );
+    expect(result.report.sessions).toBe(1);
+    expect(result.report.tabs).toBe(1);
+    expect(result.report.trash).toBe(1);
+    expect(result.file?.schemaVersion).toBe(2);
+    expect(result.file?.meta.includeTrash).toBe(true);
+    expect(result.data.trash[0]!.tabs).toHaveLength(1);
+  });
+
+  it('отклоняет v2-файл без meta с IMPORT_INVALID', () => {
+    const file = makeV2File();
+    delete file.meta;
+    const result = normalizeExportFile(file);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.code).toBe('IMPORT_INVALID');
+  });
+
+  it('отклоняет v2-файл с некорректным meta с IMPORT_INVALID', () => {
+    for (const meta of [
+      null,
+      {},
+      { includeTrash: true },
+      { includeTrash: 'true', counts: { sessions: 0, groups: 0, tabs: 0, fields: 0, trash: 0, tombstones: 0 } },
+      { includeTrash: true, counts: { sessions: 0, groups: 0, tabs: 0, fields: 0, trash: 0, tombstones: 'x' } },
+    ]) {
+      const result = normalizeExportFile(makeV2File({}, { meta }));
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.code).toBe('IMPORT_INVALID');
     }
   });
 

@@ -10,6 +10,7 @@ export const DEFAULT_SETTINGS: LocalSettings = {
   paneLayout: 1,
   confirmApply: true,
   includeTrashInExport: true,
+  compressExport: false,
 };
 
 export const APP_VERSION = '0.2.3';

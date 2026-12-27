@@ -330,6 +330,8 @@ interface LocalSettings {
   confirmApply: boolean;
   /** Включать корзину в файл резервной копии (локально, не экспортируется). */
   includeTrashInExport: boolean;
+  /** Сжимать файл резервной копии gzip (локально, не экспортируется). */
+  compressExport: boolean;
 }
 const DEFAULT_SETTINGS: LocalSettings = {
   theme: 'system',
@@ -339,8 +341,12 @@ const DEFAULT_SETTINGS: LocalSettings = {
   paneLayout: 1,
   confirmApply: true,
   includeTrashInExport: true,
+  compressExport: false,
 };
 ```
+
+`compressExport` — локальная настройка транспорта (по умолчанию `false`): в файл резервной
+копии не попадает и на `schemaVersion` и структуру формата не влияет.
 
 ### `chrome.storage.session` (ключ `runtime`)
 
@@ -404,6 +410,9 @@ UI сам строит `view` из `activeView`; локальные времен
 Текущая версия формата — **v2** (`EXPORT_FORMAT = 'wtabs-backup'`,
 `EXPORT_SCHEMA_VERSION = 2` в `src/core/export-format.ts`; `ExportFile` — алиас
 `ExportFileV2`). Файл записывается компактно: `JSON.stringify(file)` без отступов.
+Опционально тот же компактный JSON может быть сжат gzip как транспорт (`.json.gz`): это не
+новый формат и не новая версия схемы — `schemaVersion` остаётся `2`, конверт и `data` не
+меняются.
 
 ```json
 {
@@ -446,8 +455,9 @@ UI сам строит `view` из `activeView`; локальные времен
 - Экспорт читает все шесть хранилищ IDB **одной readonly-транзакцией**; `sessions`/`groups`
   упорядочены по `sortKey`, `tabs` — детерминированно (`sessionId`, затем `sortKey`, затем
   `id`), `fields`/`trash`/`tombstones` — в исходном порядке чтения.
-- Имя файла: `wtabs-backup-YYYY-MM-DD_HHMM.json` (время — чтобы копии за один день не
-  перезаписывали друг друга); UI скачивает через Blob + `<a download>`.
+- Имя файла: `wtabs-backup-YYYY-MM-DD_HHMM.json` (при `compressExport = true` —
+  `wtabs-backup-YYYY-MM-DD_HHMM.json.gz`, MIME `application/gzip`; время — чтобы копии за один
+  день не перезаписывали друг друга); UI скачивает через Blob + `<a download>`.
 - Миграция **v1 → v2** (`migrateExport_1_to_2`, чистая функция): `data` не меняется,
   `exportedAt`/`appVersion` сохраняются, добавляется
   `meta = { includeTrash: data.trash.length > 0, counts по data }`.
@@ -457,10 +467,17 @@ UI сам строит `view` из `activeView`; локальные времен
   БД (очистка при миграции IDB 1→2) и не попадают в экспорт. При импорте `faviconUrl`,
   начинающийся с `data:`, молча заменяется на `null` (не считается в `skipped`).
 - Импорт, режим **replace** (MVP):
-  1. UI: перед чтением файла (`file.text()`) проверить размер: `file.size > 50 МБ`
+  1. UI: перед чтением файла проверить размер: `file.size > 50 МБ`
      (`MAX_IMPORT_FILE_BYTES` в `src/core/import.ts`) → показать тост «Файл больше 50 МБ —
-     импорт невозможен.», файл не читать. Затем прочитать и распарсить JSON; ошибка парсинга →
-     `IMPORT_INVALID`. Проверка версии в предпросмотре делегируется `migrateExportToCurrent`.
+     импорт невозможен.», файл не читать. Затем прочитать `file.arrayBuffer()`: если первые два
+     байта — сигнатура gzip `0x1f 0x8b`, распаковать через `DecompressionStream('gzip')`
+     (`gunzipBytes`) с лимитом распакованного размера `MAX_IMPORT_FILE_BYTES` (превышение
+     прерывает распаковку до записи в БД), иначе декодировать байты как UTF-8. Формат
+     определяется только по сигнатуре, не по расширению: обычный `.json` и `.json.gz` (включая
+     файлы с переименованным расширением) импортируются одинаково. Повреждённый gzip или
+     превышение лимита распаковки → понятный тост без изменения БД. Далее текст передаётся в
+     `prepareImportFromText` и парсится как JSON; ошибка парсинга → `IMPORT_INVALID`. Проверка
+     версии в предпросмотре делегируется `migrateExportToCurrent`.
   2. Проверку конверта и нормализацию выполняет чистое ядро `normalizeExportFile`
      (`src/core/import.ts`): `migrateExportToCurrent` проверяет `format === 'wtabs-backup'` →
      иначе `IMPORT_INVALID`; `schemaVersion` 1 (миграция v1 → v2) или 2 → иначе
@@ -509,7 +526,11 @@ UI сам строит `view` из `activeView`; локальные времен
 - Экспорт: `getSnapshot`-независимый; сервис `exportData(includeTrash)` читает все шесть
   хранилищ IDB одной readonly-транзакцией, формирует `ExportFileV2` (компактный JSON), UI
   скачивает через Blob + `<a download>`. Флаг `includeTrash` берётся из локальной настройки
-  `includeTrashInExport` (по умолчанию `true`).
+  `includeTrashInExport` (по умолчанию `true`) и действует одинаково для обычного и gzip-режима.
+  При `compressExport = true` UI сериализует `ExportFileV2` компактно (`JSON.stringify(file)` без
+  отступов), кодирует в UTF-8 и сжимает gzip через `CompressionStream('gzip')`
+  (`src/ui/export-bytes.ts`); при ошибке сжатия показывает тост и выполняет fallback на обычный
+  несжатый `.json`. Если `CompressionStream` недоступен, экспорт также остаётся обычным `.json`.
 - Импорт, режим **merge** (v0.3, проектируется сейчас):
   - объединение по `id`; для сущностей с `updatedAt` побеждает запись с большим `updatedAt`
     (при равенстве — локальная);

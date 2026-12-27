@@ -90,7 +90,7 @@ M2-09 (только отображение сессий «вкладки»), M2-
 | M4-01 | Интеграционные тесты `WTabsService` с фейковым адаптером и `fake-indexeddb` | Покрыты Pull/Apply/switch/trash/import |
 | M4-02 | E2E Playwright (Chromium, загрузка `.output/chrome-mv3`) | 5–7 ключевых сценариев |
 | M4-03 | Ручная матрица браузеров (Chrome, Brave, Opera, Yandex, Firefox) | Чек-лист подписан, баги закрыты |
-| M4-04 | Миграции IDB/экспорта: фикстуры v1→v2, тест | Тест миграции |
+| M4-04 | Миграции IDB/экспорта: фикстуры v1→v2, тест (частично: IDB v1→v2 — `tests/db-migration.test.ts`; экспорт v1→v2 — `tests/export-format.test.ts` в OPT-02) | Тест миграции |
 | M4-05 | Доступность: фокус, aria-label, контраст; проверка клавиатурой | NFR-6 |
 | M4-06 | Релизные zip, версия 1.0.0, CHANGELOG, инструкция установки | `npm run zip`, `npm run zip:firefox` |
 | M4-07 | Политика приватности и описание для магазинов (обоснование `tabs`) | Тексты готовы |
@@ -201,6 +201,32 @@ Google Drive / WebDAV) поверх формата экспорта, шифро�
   `docs/02-architecture.md` §2.3/2.9/2.10/2.13, `docs/03-data-model.md` §3.6,
   `docs/05-ui-spec.md` (корзина), `docs/06-roadmap.md`. Версия приложения не менялась.
 - OPT-05…OPT-07 не выполнялись.
+
+**Ветка `feat/idb-v2` (от актуальной `main`):**
+- **OPT-05 выполнено:** IndexedDB переведена на версию 2 (`DB_VERSION = 2`,
+  `CURRENT_SCHEMA_VERSION = 2` в `src/storage/db.ts`). `upgrade(db, oldVersion, _newVersion, tx)`:
+  `oldVersion < 1` создаёт хранилища и индексы `bySession` как раньше; `oldVersion < 2` создаёт
+  составные индексы `bySessionSort` (`['sessionId', 'sortKey']`) на `tabs` и `groups` и в той же
+  транзакции `versionchange` курсорами по `tabs` и `trash` заменяет `faviconUrl`, начинающийся с
+  `data:`, на `null` (в `trash` — у `batch.tabs`, изменённые пакеты записываются обратно); внешних
+  `await` вне `tx` нет. `getDb()` при ошибке `openDB` сбрасывает `dbPromise = null`, поэтому
+  следующий вызов повторяет открытие. `ensureSchemaVersion()` создаёт `initializedAt`, если его
+  нет; записывает `meta.schemaVersion = 2`, если значение отсутствует или меньше; значение больше
+  текущего (откат расширения) не перезаписывает и выводит `console.warn`. В
+  `src/storage/repositories.ts` `getTabsBySession` и `getGroupsBySession` читают `bySessionSort`
+  с диапазоном `IDBKeyRange.bound([sessionId, ''], [sessionId, '\uffff'])` (порядок `sortKey`);
+  `bySession` оставлен для совместимости и `getTabCountsBySession()` (контракт
+  `Record<string, number>` без изменений). Контракты `getSnapshot`/`getTrash` и RPC не менялись.
+  Новый `tests/db-migration.test.ts` (7 тестов: миграция v1→v2 с проверкой индексов, очистки
+  `data:`-favicon в `tabs`/`trash` и сохранности данных, `meta.schemaVersion = 2` и
+  `initializedAt`; повторное открытие v2; не «залипающая» ошибка открытия; сортировка
+  `getTabsBySession`/`getGroupsBySession` и пустая сессия; `ensureSchemaVersion` 1→2 и защита от
+  отката с `console.warn`). Все тесты зелёные — 134 теста в 13 файлах. Частично закрыт M4-04
+  («Миграции IDB: фикстуры v1→v2»): миграция IDB v1→v2 покрыта тестом (миграция формата экспорта
+  v1→v2 закрыта в OPT-02). Документация обновлена: `docs/03-data-model.md` §3.2/3.5/3.7,
+  `docs/02-architecture.md` §2.9/2.11/2.13, `docs/06-roadmap.md`. OPT-06…OPT-07 не выполнялись;
+  версия приложения, `CHANGELOG`, формат экспорта (`schemaVersion` = 2) и политика автоочистки
+  корзины не менялись.
 
 **Изменения v0.2.3:**
 - исправлен баг дублированных пустых групп: при Pull без действующих привязок групп

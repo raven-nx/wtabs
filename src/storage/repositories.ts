@@ -26,8 +26,14 @@ export async function putSession(session: Session): Promise<void> {
   await (await getDb()).put('sessions', session);
 }
 
+/** Диапазон составного индекса `bySessionSort` для сессии (все непустые `sortKey`). */
+function sessionSortRange(sessionId: string): IDBKeyRange {
+  return IDBKeyRange.bound([sessionId, ''], [sessionId, '\uffff']);
+}
+
 export async function getGroupsBySession(sessionId: string): Promise<TabGroup[]> {
-  return (await getDb()).getAllFromIndex('groups', 'bySession', sessionId);
+  const db = await getDb();
+  return db.getAllFromIndex('groups', 'bySessionSort', sessionSortRange(sessionId));
 }
 
 export async function getAllGroups(): Promise<TabGroup[]> {
@@ -39,7 +45,8 @@ export async function putGroup(group: TabGroup): Promise<void> {
 }
 
 export async function getTabsBySession(sessionId: string): Promise<TabRecord[]> {
-  return (await getDb()).getAllFromIndex('tabs', 'bySession', sessionId);
+  const db = await getDb();
+  return db.getAllFromIndex('tabs', 'bySessionSort', sessionSortRange(sessionId));
 }
 
 /**

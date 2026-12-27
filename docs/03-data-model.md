@@ -69,7 +69,7 @@ interface TabRecord {
   title: string;                // отображаемое название (пользовательское, если titleCustomized)
   originalTitle: string;        // последнее название из браузера/URL (на случай сброса переименования)
   titleCustomized: boolean;     // true — Pull не перезаписывает title
-  faviconUrl: string | null;    // последний известный faviconUrl из браузера (может устареть)
+  faviconUrl: string | null;    // URL иконки (без data:-URL) или null; может устареть
   sortKey: string;              // см. 3.3
   pinned: boolean;
   favorite: boolean;
@@ -87,7 +87,8 @@ interface TabRecord {
 - Переименование пользователем: `title = новое`, `titleCustomized = true`. Сброс (в будущем):
   `title = originalTitle || fallback`, `titleCustomized = false`.
 - `faviconUrl` — подсказка; UI использует `_favicon` (Chromium) или заглушку, если иконка не
-  загрузилась. В экспорт попадает как есть.
+  загрузилась. `data:`-URL не хранятся: при миграции IDB 1→2 и при импорте такие значения
+  заменяются на `null`. В экспорт попадает как есть (без `data:`-URL).
 - Закрытие реальной вкладки в браузере не удаляет запись.
 
 ### ViewConfig — настройки вида сессии
@@ -260,22 +261,41 @@ interface Tombstone {
 
 ## 3.5. IndexedDB
 
-База: `wtabs`, версия 1.
+База: `wtabs`, версия 2.
 
 | Хранилище | keyPath | Индексы | Значение |
 |---|---|---|---|
 | `sessions` | `id` | — | `Session` |
-| `groups` | `id` | `bySession` → `sessionId` | `TabGroup` |
-| `tabs` | `id` | `bySession` → `sessionId` | `TabRecord` |
+| `groups` | `id` | `bySession` → `sessionId`; `bySessionSort` → `['sessionId', 'sortKey']` | `TabGroup` |
+| `tabs` | `id` | `bySession` → `sessionId`; `bySessionSort` → `['sessionId', 'sortKey']` | `TabRecord` |
 | `fields` | `id` | — | `FieldDef` |
 | `trash` | `id` | — | `TrashBatch` |
 | `tombstones` | `id` | — | `Tombstone` |
 | `meta` | `key` | — | `{ key: string; value: unknown }` |
 
-Записи `meta`: `schemaVersion` (число, = 1), `initializedAt` (время первого запуска).
-Миграции: при открытии базы, если `meta.schemaVersion` меньше текущего, последовательно
-выполняются миграции в одной версии-транзакции; каждая миграция — чистая функция над объектами
-(тестируется фикстурами). Экспортный `schemaVersion` меняется независимо от версии IDB.
+Записи `meta`: `schemaVersion` (число, = `CURRENT_SCHEMA_VERSION` = 2), `initializedAt` (время
+первого запуска).
+
+`getTabsBySession` и `getGroupsBySession` читают индекс `bySessionSort` с диапазоном
+`IDBKeyRange.bound([sessionId, ''], [sessionId, '\uffff'])` — записи приходят в порядке
+`sortKey`. Индекс `bySession` оставлен для совместимости и `getTabCountsBySession()`.
+
+Миграции выполняются в `upgrade(db, oldVersion, newVersion, tx)` при открытии БД, в одной
+транзакции `versionchange` (без внешних `await`, которые могут закрыть транзакцию):
+
+- `oldVersion < 1` — создание хранилищ и индексов `bySession` на `tabs` и `groups`;
+- `oldVersion < 2` — создание составных индексов `bySessionSort` (`['sessionId', 'sortKey']`) на
+  `tabs` и `groups`; курсором по `tabs` и `trash` поле `faviconUrl` со схемой `data:`
+  заменяется на `null` (в `trash` — у вкладок `batch.tabs`; изменённые пакеты записываются
+  обратно).
+
+`ensureSchemaVersion()` вызывается сервисом после `getDb()`: читает `meta.schemaVersion`, создаёт
+`initializedAt`, если его нет; если `schemaVersion` отсутствует или меньше
+`CURRENT_SCHEMA_VERSION` — записывает актуальное значение; если значение больше текущего
+(откат расширения) — не перезаписывает его и выводит `console.warn`. Ошибка `openDB` сбрасывает
+кеш подключения в `getDb`, поэтому следующий вызов повторяет открытие. Миграция данных
+происходит именно в `upgrade`, а `ensureSchemaVersion` только синхронизирует `meta`. Экспортный
+`schemaVersion` меняется независимо от версии IDB.
 
 ## 3.6. Локальное состояние
 
@@ -414,8 +434,9 @@ UI сам строит `view` из `activeView`; локальные времен
   `meta = { includeTrash: data.trash.length > 0, counts по data }`.
   `migrateExportToCurrent` / `normalizeExportFile` принимают v1 и v2; версия > 2 или нечисловая →
   `IMPORT_VERSION`, неверный `format` → `IMPORT_INVALID`.
-- Favicon — как есть (строка URL); тяжёлые data-URL не генерируются намеренно. При импорте
-  `faviconUrl`, начинающийся с `data:`, молча заменяется на `null` (не считается в `skipped`).
+- Favicon — строка URL или `null`; тяжёлые `data:`-URL не генерируются намеренно, не хранятся в
+  БД (очистка при миграции IDB 1→2) и не попадают в экспорт. При импорте `faviconUrl`,
+  начинающийся с `data:`, молча заменяется на `null` (не считается в `skipped`).
 - Импорт, режим **replace** (MVP):
   1. UI: перед чтением файла (`file.text()`) проверить размер: `file.size > 50 МБ`
      (`MAX_IMPORT_FILE_BYTES` в `src/core/import.ts`) → показать тост «Файл больше 50 МБ —

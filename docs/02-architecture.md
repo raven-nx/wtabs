@@ -458,12 +458,24 @@ interface BrowserAdapter {
 ## 2.12. Безопасность и приватность
 
 - Все данные локальны; сетевые запросы отсутствуют.
-- Импортируемый JSON валидируется по схеме (типы, обязательные поля, допустимые URL-схемы,
-  лимиты размеров/количеств). Неизвестные поля игнорируются, битые записи пропускаются с
-  отчётом, импорт не выполняет код.
+- Импортируемый JSON валидируется и нормализуется в чистом ядре `src/core/import.ts`
+  (`normalizeExportFile`, `normalizeImported*`, `sanitizeCustom`) — без браузерных API, DOM и
+  IDB; сервис только записывает результат одной транзакцией. Проверяются конверт (`format`,
+  `schemaVersion`, обязательные разделы), типы и обязательные поля, ссылки на существующие
+  сессии, инварианты (`pinned ⇒ groupId === null`, уникальность `sortKey` в контейнерах),
+  допустимые URL-схемы, `custom` по импортированным `fields`/`options`, tombstones
+  (`id === "${entityType}:${entityId}"`). Лимиты: размер файла ≤ 50 МБ
+  (`MAX_IMPORT_FILE_BYTES`, проверяется в UI до чтения файла) и не более 200 000 сущностей
+  (`MAX_IMPORT_ENTITIES`, включая вложенные снимки корзины); превышение → `IMPORT_INVALID`.
+- `TabRecord.url` со схемой `javascript:` или `data:` (без учёта регистра/пробелов) при импорте
+  отбрасывается (в `tabs` и `trash[].tabs`), `faviconUrl` с `data:` молча заменяется на `null`.
+  Неизвестные поля игнорируются, битые сущности пропускаются с подсчётом в `skipped` (файл
+  целиком не отклоняется, кроме ошибок конверта/версии/лимитов), импорт не выполняет код и не
+  меняет БД при ошибке.
 - Заголовки и URL рендерятся как текст (`{{ }}`), `v-html` запрещён.
 - Открытие URL: разрешены `http:`, `https:`, `file:`, `about:blank`; `javascript:` и `data:`
-  (при открытии) запрещены. `tabs.create` вызывается только из Service Worker.
+  запрещены к открытию и к хранению в `TabRecord.url` после импорта. `tabs.create` вызывается
+  только из Service Worker.
 - Никаких `eval`, `new Function`, удалённых скриптов, внешних шрифтов и CDN.
 - Экспорт не включает runtime-привязки, `activeSessionId`, настройки устройства.
 
@@ -516,7 +528,7 @@ WTabs/
     app/                     # полноэкранное приложение (/app.html)
     popup/                   # мини-попап (/popup.html)
   src/
-    core/                    # чистый TS: types, ids, order, fields, plan, reconcile, selection, pull
+    core/                    # чистый TS: types, ids, order, fields, plan, reconcile, selection, pull, move, import
     storage/                 # db.ts (схема IDB), repositories.ts
     browser/adapter.ts       # BrowserAdapter + ChromiumAdapter
     service/                 # rpc.ts (типы протокола), service.ts (WTabsService)

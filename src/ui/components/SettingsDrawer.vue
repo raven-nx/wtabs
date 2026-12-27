@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { MAX_IMPORT_FILE_BYTES } from '../../core/import';
 import type { LocalSettings } from '../../core/types';
 import { APP_VERSION } from '../../shared/defaults';
 import { state } from '../store';
@@ -45,6 +46,10 @@ async function onFileChange(event: Event): Promise<void> {
   const file = input.files?.[0];
   input.value = '';
   if (!file) return;
+  if (file.size > MAX_IMPORT_FILE_BYTES) {
+    store.toast('error', t.importFileTooLarge);
+    return;
+  }
   try {
     const text = await file.text();
     store.prepareImportFromText(text, file.name);

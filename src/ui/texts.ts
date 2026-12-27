@@ -249,6 +249,7 @@ export const t = {
   importInvalidJson: 'Файл не является корректным JSON.',
   importInvalidFormat: 'Файл не является резервной копией WTabs.',
   importInvalidVersion: 'Неподдерживаемая версия файла резервной копии.',
+  importFileTooLarge: 'Файл больше 50 МБ — импорт невозможен.',
   importDonePrefix: 'Импорт завершён:',
 
   // Попап

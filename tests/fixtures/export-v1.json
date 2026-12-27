@@ -1,0 +1,105 @@
+{
+  "format": "wtabs-backup",
+  "schemaVersion": 1,
+  "exportedAt": 1790000000000,
+  "appVersion": "0.2.3",
+  "data": {
+    "sessions": [
+      {
+        "id": "s1",
+        "name": "Основная",
+        "sortKey": "a0",
+        "createdAt": 1700000000000,
+        "updatedAt": 1700000000000,
+        "lastCapturedAt": null,
+        "lastAppliedAt": null,
+        "view": {
+          "mode": "compact",
+          "urlDisplay": "hover",
+          "visibleFields": ["sys.title"],
+          "fieldWidths": {},
+          "sort": null,
+          "pinnedCollapsed": false
+        }
+      }
+    ],
+    "groups": [
+      {
+        "id": "g1",
+        "sessionId": "s1",
+        "name": "Работа",
+        "color": "blue",
+        "collapsed": false,
+        "sortKey": "a0",
+        "createdAt": 1700000000000,
+        "updatedAt": 1700000000000
+      }
+    ],
+    "tabs": [
+      {
+        "id": "t1",
+        "sessionId": "s1",
+        "groupId": "g1",
+        "url": "https://example.com/1",
+        "title": "Example 1",
+        "originalTitle": "Example 1",
+        "titleCustomized": false,
+        "faviconUrl": null,
+        "sortKey": "a0",
+        "pinned": false,
+        "favorite": false,
+        "read": false,
+        "custom": { "f1": "заметка" },
+        "createdAt": 1700000000000,
+        "updatedAt": 1700000000000
+      }
+    ],
+    "fields": [
+      {
+        "id": "f1",
+        "name": "Заметка",
+        "type": "text",
+        "options": [],
+        "createdAt": 1700000000000,
+        "updatedAt": 1700000000000
+      }
+    ],
+    "trash": [
+      {
+        "id": "b1",
+        "createdAt": 1700000000000,
+        "label": "Удалённые вкладки",
+        "originSessionId": "s1",
+        "originSessionName": "Основная",
+        "groups": [],
+        "tabs": [
+          {
+            "id": "tt1",
+            "sessionId": "s1",
+            "groupId": null,
+            "url": "https://example.com/deleted",
+            "title": "Deleted",
+            "originalTitle": "Deleted",
+            "titleCustomized": false,
+            "faviconUrl": null,
+            "sortKey": "a0",
+            "pinned": false,
+            "favorite": false,
+            "read": false,
+            "custom": {},
+            "createdAt": 1700000000000,
+            "updatedAt": 1700000000000
+          }
+        ]
+      }
+    ],
+    "tombstones": [
+      {
+        "id": "tab:dead1",
+        "entityType": "tab",
+        "entityId": "dead1",
+        "deletedAt": 1700000000500
+      }
+    ]
+  }
+}

@@ -37,6 +37,10 @@ function onConfirmApplyChange(event: Event): void {
   void store.updateSettings({ confirmApply: (event.target as HTMLInputElement).checked });
 }
 
+function onIncludeTrashChange(event: Event): void {
+  void store.updateSettings({ includeTrashInExport: (event.target as HTMLInputElement).checked });
+}
+
 function pickImportFile(): void {
   fileInput.value?.click();
 }
@@ -163,6 +167,14 @@ async function onFileChange(event: Event): Promise<void> {
               @change="onFileChange"
             />
           </div>
+          <label class="wt-check">
+            <input
+              type="checkbox"
+              :checked="settings.includeTrashInExport"
+              @change="onIncludeTrashChange"
+            />
+            <span>{{ t.includeTrashInExportLabel }}</span>
+          </label>
           <div class="hint wt-muted">{{ t.exportHint }}</div>
           <div class="hint wt-muted">{{ t.importHint }}</div>
         </section>

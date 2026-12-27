@@ -9,6 +9,7 @@ export const DEFAULT_SETTINGS: LocalSettings = {
   sessionDisplay: 'list',
   paneLayout: 1,
   confirmApply: true,
+  includeTrashInExport: true,
 };
 
 export const APP_VERSION = '0.2.3';

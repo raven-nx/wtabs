@@ -105,6 +105,10 @@ function sanitizeSettings(raw: unknown): LocalSettings {
     sessionDisplay: src.sessionDisplay === 'tabs' ? 'tabs' : 'list',
     paneLayout: src.paneLayout === 2 ? 2 : 1,
     confirmApply: typeof src.confirmApply === 'boolean' ? src.confirmApply : DEFAULT_SETTINGS.confirmApply,
+    includeTrashInExport:
+      typeof src.includeTrashInExport === 'boolean'
+        ? src.includeTrashInExport
+        : DEFAULT_SETTINGS.includeTrashInExport,
   };
 }
 

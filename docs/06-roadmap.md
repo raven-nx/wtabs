@@ -132,8 +132,7 @@ Google Drive / WebDAV) поверх формата экспорта, шифро�
 В стартовом репозитории реализован рабочий прототип v0.1; текущая версия — **v0.2.3**
 (M0 полностью, M1, отдельные пункты M2/M3).
 
-**План оптимизации (`docs/08-optimization-plan.md`), ветка `feat/import-core-validation`
-(не влита в main):**
+**План оптимизации (`docs/08-optimization-plan.md`), OPT-01 влит в `main` (PR #6):**
 - **OPT-01 выполнено:** валидация и нормализация импорта вынесены из сервиса в чистое ядро
   `src/core/import.ts` (`normalizeExportFile`, `MAX_IMPORT_FILE_BYTES` = 50 МБ,
   `MAX_IMPORT_ENTITIES` = 200 000); усилены проверки (уникальность `id` и `sortKey` в
@@ -144,7 +143,23 @@ Google Drive / WebDAV) поверх формата экспорта, шифро�
   транзакцией. Добавлены юнит-тесты `tests/import.test.ts` (25 тестов; всего 88). Документация
   обновлена: `docs/03-data-model.md` §3.7, `docs/02-architecture.md` §2.12,
   `docs/04-functional-spec.md` (FR-SYNC-2/3).
-- OPT-02…OPT-07 не выполнялись; версия приложения не менялась.
+
+**Ветка `feat/export-v2` (от актуальной `main`):**
+- **OPT-02 выполнено:** формат экспорта поднят до `schemaVersion: 2`
+  (`src/core/export-format.ts`: `EXPORT_FORMAT`, `EXPORT_SCHEMA_VERSION`, `ExportFileV1/V2`,
+  `countExportData`, `migrateExport_1_to_2`, `migrateExportToCurrent`; `ExportFile = ExportFileV2`).
+  Импорт принимает v1 через чистую миграцию и v2 с проверкой `meta` (`includeTrash: boolean`,
+  числовые `counts`); версии > 2 и нечисловые → `IMPORT_VERSION`, неверный формат/`meta` →
+  `IMPORT_INVALID`; расхождение `counts` с массивами не ошибка. Сервис `exportData(includeTrash)`
+  читает шесть хранилищ одной readonly-транзакцией, сортирует `sessions`/`groups` по `sortKey`,
+  `tabs` по `sessionId`/`sortKey`/`id`; при `includeTrash = false` корзина пуста, tombstones
+  остаются. Локальная настройка `includeTrashInExport` (по умолчанию `true`) и чекбокс
+  «Включать корзину в резервную копию» в настройках; экспорт скачивается компактным JSON без
+  отступов; `prepareImportFromText` принимает v1 и v2. Тесты: `tests/export-format.test.ts`,
+  фикстура `tests/fixtures/export-v1.json`, расширен `tests/import.test.ts` (всего 104 теста).
+  Документация обновлена: `docs/03-data-model.md` §3.6/3.7, `docs/02-architecture.md`
+  §2.3/2.9/2.12, `docs/04-functional-spec.md` FR-SYNC-1/2, `docs/05-ui-spec.md`.
+- OPT-03…OPT-07 не выполнялись; версия приложения не менялась.
 
 **Изменения v0.2.3:**
 - исправлен баг дублированных пустых групп: при Pull без действующих привязок групп

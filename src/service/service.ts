@@ -4,15 +4,20 @@ import { normalizeExportFile, normalizeView } from '../core/import';
 import { newId } from '../core/ids';
 import { planMove } from '../core/move';
 import type { MoveRequest } from '../core/move';
-import { assignSequentialKeys, keyAfter, maxKey, sortByKey } from '../core/order';
+import { assignSequentialKeys, compareBySortKey, keyAfter, maxKey, sortByKey } from '../core/order';
 import { buildFlatOrder, isNewTabUrl, isOpenableUrl, isRestorableUrl, unrestorableReason } from '../core/plan';
 import { pullSession } from '../core/pull';
 import { computeDiff, matchSessionToLive } from '../core/reconcile';
-import { EXPORT_FORMAT, EXPORT_SCHEMA_VERSION, isGroupColor } from '../core/types';
+import {
+  countExportData,
+  EXPORT_FORMAT,
+  EXPORT_SCHEMA_VERSION,
+} from '../core/export-format';
+import type { ExportFileV2 } from '../core/export-format';
+import { isGroupColor } from '../core/types';
 import type {
   ApplyReport,
   CaptureReport,
-  ExportFile,
   ImportReport,
   LiveGroup,
   LiveTab,
@@ -215,7 +220,7 @@ export class WTabsService {
       case 'updateSettings':
         return this.updateSettings(asObject(p.patch));
       case 'exportData':
-        return this.exportData();
+        return this.exportData(p.includeTrash !== false);
       case 'importData':
         return this.importData(p.file);
       default:
@@ -989,6 +994,7 @@ export class WTabsService {
     if (p.sessionDisplay === 'list' || p.sessionDisplay === 'tabs') patch.sessionDisplay = p.sessionDisplay;
     if (p.paneLayout === 1 || p.paneLayout === 2) patch.paneLayout = p.paneLayout;
     if (typeof p.confirmApply === 'boolean') patch.confirmApply = p.confirmApply;
+    if (typeof p.includeTrashInExport === 'boolean') patch.includeTrashInExport = p.includeTrashInExport;
     return repo.saveSettings(patch);
   }
 
@@ -1057,28 +1063,44 @@ export class WTabsService {
 
   // ---------- Экспорт / импорт ----------
 
-  private async exportData(): Promise<ExportFile> {
+  private async exportData(includeTrash: boolean): Promise<ExportFileV2> {
+    // Все шесть хранилищ читаются одной readonly-транзакцией — согласованный срез.
+    const db = await getDb();
+    const storeNames = ['sessions', 'groups', 'tabs', 'fields', 'trash', 'tombstones'] as const;
+    const tx = db.transaction(storeNames, 'readonly');
     const [sessions, groups, tabs, fields, trash, tombstones] = await Promise.all([
-      repo.getAllSessions(),
-      repo.getAllGroups(),
-      repo.getAllTabs(),
-      repo.getAllFields(),
-      repo.getAllTrash(),
-      repo.getAllTombstones(),
+      tx.objectStore('sessions').getAll(),
+      tx.objectStore('groups').getAll(),
+      tx.objectStore('tabs').getAll(),
+      tx.objectStore('fields').getAll(),
+      tx.objectStore('trash').getAll(),
+      tx.objectStore('tombstones').getAll(),
     ]);
+    await tx.done;
+
+    const sortedTabs = [...tabs].sort((a, b) => {
+      if (a.sessionId < b.sessionId) return -1;
+      if (a.sessionId > b.sessionId) return 1;
+      return compareBySortKey(a, b);
+    });
+    const data = {
+      sessions: sortByKey(sessions),
+      groups: sortByKey(groups),
+      tabs: sortedTabs,
+      fields,
+      trash: includeTrash ? trash : [],
+      tombstones,
+    };
     return {
       format: EXPORT_FORMAT,
       schemaVersion: EXPORT_SCHEMA_VERSION,
       exportedAt: Date.now(),
       appVersion: APP_VERSION,
-      data: {
-        sessions: sortByKey(sessions),
-        groups: sortByKey(groups),
-        tabs,
-        fields,
-        trash,
-        tombstones,
+      meta: {
+        includeTrash,
+        counts: countExportData(data),
       },
+      data,
     };
   }
 

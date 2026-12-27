@@ -3,6 +3,7 @@
 
 import { computed, reactive } from 'vue';
 import type { MoveDirection, MovePosition, MoveRequest } from '../core/move';
+import { migrateExportToCurrent } from '../core/export-format';
 import type {
   ApplyReport,
   CaptureReport,
@@ -720,7 +721,7 @@ export function backupFileName(date: Date): string {
 }
 
 function downloadJson(file: ExportFile, fileName: string): void {
-  const blob = new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify(file)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -736,7 +737,8 @@ export async function exportData(): Promise<void> {
   if (state.busy) return;
   state.busy = 'export';
   try {
-    const file = await rpc.call<ExportFile>('exportData', undefined, 60_000);
+    const includeTrash = state.snapshot?.settings.includeTrashInExport ?? true;
+    const file = await rpc.call<ExportFile>('exportData', { includeTrash }, 60_000);
     const name = backupFileName(new Date());
     downloadJson(file, name);
     toast('success', `Файл резервной копии сохранён: ${name}.`);
@@ -759,16 +761,12 @@ export function prepareImportFromText(text: string, fileName: string): void {
     toast('error', t.importInvalidFormat);
     return;
   }
-  const file = parsed as Partial<ExportFile>;
-  if (file.format !== 'wtabs-backup') {
-    toast('error', t.importInvalidFormat);
+  const migrated = migrateExportToCurrent(parsed);
+  if ('error' in migrated) {
+    toast('error', migrated.error === 'IMPORT_VERSION' ? t.importInvalidVersion : t.importInvalidFormat);
     return;
   }
-  if (file.schemaVersion !== 1) {
-    toast('error', t.importInvalidVersion);
-    return;
-  }
-  const data = file.data;
+  const data = migrated.data;
   if (
     !data ||
     typeof data !== 'object' ||
@@ -779,7 +777,7 @@ export function prepareImportFromText(text: string, fileName: string): void {
     toast('error', 'Файл повреждён: отсутствуют обязательные разделы.');
     return;
   }
-  state.dialog = { kind: 'import', file: parsed as ExportFile, fileName };
+  state.dialog = { kind: 'import', file: migrated, fileName };
 }
 
 export async function confirmImport(): Promise<void> {

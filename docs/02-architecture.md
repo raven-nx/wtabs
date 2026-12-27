@@ -96,7 +96,8 @@ MV3 Service Worker может быть выгружен в любой момен
 | `updateSettings` | Локальные настройки |
 | `openRecord` | Открыть URL записи в новой вкладке управляемого окна |
 | `activateRecord` | Переключиться на реальную вкладку, сопоставленную с записью, и сфокусировать её окно |
-| `exportData` / `importData` | Экспорт/импорт JSON (импорт с режимом замены) |
+| `exportData` | `exportData(includeTrash: boolean): Promise<ExportFileV2>`; RPC-параметры `{ includeTrash?: boolean }` (по умолчанию `true`), одна readonly-транзакция по шести хранилищам, детерминированный порядок (`sessions`/`groups` по `sortKey`, `tabs` по `sessionId` → `sortKey` → `id`), `meta { includeTrash, counts }` |
+| `importData` | Импорт JSON с режимом замены; принимает формат v1 (миграция v1 → v2) и v2 через чистое ядро `normalizeExportFile` |
 | `moveTabs` | Перемещение записей активной сессии: reorder, смена группы и контейнера (drag&drop, меню, кнопки) |
 | `pasteTabs` | *(M2)* копирование записей между сессиями |
 | `reorderSessions` | *(M2)* порядок сессий |
@@ -357,6 +358,7 @@ interface LocalSettings {
   sessionDisplay: 'list' | 'tabs';            // способ показа сессий в боковой панели (позже — folders)
   paneLayout: 1 | 2;                          // одна или две панели
   confirmApply: boolean;                      // показывать предпросмотр Apply (по умолчанию true)
+  includeTrashInExport: boolean;              // включать корзину в файл экспорта (локально, по умолчанию true)
 }
 ```
 
@@ -458,6 +460,12 @@ interface BrowserAdapter {
 ## 2.12. Безопасность и приватность
 
 - Все данные локальны; сетевые запросы отсутствуют.
+- Формат экспорта версионируется в `src/core/export-format.ts`: `EXPORT_SCHEMA_VERSION = 2`,
+  чистая цепочка миграций (`migrateExport_1_to_2`, `migrateExportToCurrent`) без браузерных
+  API, DOM и IDB. Импорт принимает v1 (через миграцию) и v2; `schemaVersion > 2` или
+  нечисловая → `IMPORT_VERSION`; неверный `format` или некорректный `meta` у v2 →
+  `IMPORT_INVALID`. Экспорт с `includeTrash = false` не содержит `trash`, но всегда содержит
+  `tombstones`; `meta.counts` — справочные счётчики (авторитетны массивы `data`).
 - Импортируемый JSON валидируется и нормализуется в чистом ядре `src/core/import.ts`
   (`normalizeExportFile`, `normalizeImported*`, `sanitizeCustom`) — без браузерных API, DOM и
   IDB; сервис только записывает результат одной транзакцией. Проверяются конверт (`format`,
@@ -477,7 +485,8 @@ interface BrowserAdapter {
   запрещены к открытию и к хранению в `TabRecord.url` после импорта. `tabs.create` вызывается
   только из Service Worker.
 - Никаких `eval`, `new Function`, удалённых скриптов, внешних шрифтов и CDN.
-- Экспорт не включает runtime-привязки, `activeSessionId`, настройки устройства.
+- Экспорт не включает runtime-привязки, `activeSessionId`, настройки устройства (включая
+  `includeTrashInExport`); файл записывается компактно (без отступов).
 
 ## 2.13. Производительность
 

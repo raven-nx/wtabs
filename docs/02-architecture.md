@@ -367,9 +367,25 @@ Diff не меняет данные. Признак «порядок измен�
   (`openKeyCursor`, без чтения значений), а не N последовательными `countFromIndex`. UI
   загружает пакеты при открытии корзины и перечитывает их при `refreshSnapshot()`, пока
   корзина открыта; точка-индикатор на кнопке работает по `trashCount` без загрузки списка.
-- Схема и индексы — в `03-data-model.md`.
-- Версия схемы IDB + поле `meta.schemaVersion`; миграции — последовательные функции
-  `migrate_1_to_2` и т.д., покрываются тестами на фикстурах.
+- **Схема и индексы (IDB v2).** База `wtabs` версии 2; на `tabs` и `groups` есть индексы
+  `bySession` (`sessionId`) и `bySessionSort` (`['sessionId', 'sortKey']`). `getTabsBySession` и
+  `getGroupsBySession` читают `bySessionSort` диапазоном
+  `IDBKeyRange.bound([sessionId, ''], [sessionId, '\uffff'])` и получают записи сразу в порядке
+  `sortKey`; `bySession` оставлен для совместимости и `getTabCountsBySession()`. Состав схемы —
+  в `03-data-model.md` §3.5.
+- **Миграции IDB** выполняются в `upgrade(db, oldVersion, newVersion, tx)` при открытии БД в
+  одной транзакции `versionchange`, без внешних `await`: `oldVersion < 1` создаёт хранилища и
+  индексы `bySession`, `oldVersion < 2` создаёт `bySessionSort` и курсорами по `tabs` и `trash`
+  заменяет `faviconUrl` со схемой `data:` на `null` (в `trash` — у `batch.tabs`, изменённые
+  пакеты пишутся обратно).
+- **`getDb` и `ensureSchemaVersion`.** `getDb()` — ленивый singleton на контекст SW; при ошибке
+  `openDB` кеш `dbPromise` сбрасывается, поэтому следующий вызов повторяет открытие (ошибка не
+  «залипает»). `ensureSchemaVersion()` вызывается сервисом после `getDb()`: создаёт
+  `meta.initializedAt`, если его нет; записывает `CURRENT_SCHEMA_VERSION` (2), если
+  `meta.schemaVersion` отсутствует или меньше; при значении больше текущего (откат расширения)
+  не перезаписывает его и выводит `console.warn`. Миграция данных происходит в `upgrade`, а
+  `ensureSchemaVersion` только синхронизирует `meta`. Миграция v1→v2 покрыта
+  `tests/db-migration.test.ts`.
 
 ### `chrome.storage.local` — настройки
 
@@ -472,6 +488,9 @@ interface BrowserAdapter {
 вкладки — `chrome-extension://<id>/_favicon/?pageUrl=…&size=32` (разрешение `favicon`), иначе
 заглушка-буква.
 
+Тяжёлые `data:`-favicon не сохраняются в БД (`faviconUrl` очищается при миграции IDB 1→2 и
+импорте; в экспорт не попадают).
+
 Разрешения манифеста:
 
 | Разрешение | Зачем | Предупреждение пользователю |
@@ -534,6 +553,8 @@ interface BrowserAdapter {
 `getSnapshot` не читает корзину и не делает N последовательных `countFromIndex`: `trashCount`
 берётся через `db.count('trash')`, счётчики сессий — одним курсором по ключам индекса
 `bySession`, а тяжёлые пакеты корзины загружаются только при открытии панели (`getTrash`).
+Записи и группы активной сессии читаются по составному индексу `bySessionSort` сразу в порядке
+`sortKey` (без сортировки в JS), а тяжёлые `data:`-favicon не хранятся в БД.
 
 ## 2.14. Точки расширения
 

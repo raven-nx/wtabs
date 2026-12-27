@@ -161,6 +161,23 @@ Google Drive / WebDAV) поверх формата экспорта, шифро�
   §2.3/2.9/2.12, `docs/04-functional-spec.md` FR-SYNC-1/2, `docs/05-ui-spec.md`.
 - OPT-03…OPT-07 не выполнялись; версия приложения не менялась.
 
+**Ветка `feat/trash-auto-cleanup` (от актуальной `main`):**
+- **OPT-03 выполнено:** автоочистка корзины по лимитам 30 дней / 50 пакетов с записью
+  `Tombstone`. Чистое ядро `src/core/trash.ts` (`TRASH_MAX_AGE_DAYS`, `TRASH_MAX_BATCHES`,
+  `TRASH_DAY_MS`, `planTrashCleanup`, `tombstonesForBatch`); пакеты старше 30 дней и лишние
+  сверх 50 самых новых удаляются детерминированно (по `createdAt`, при равенстве — по `id`),
+  надгробия создаются для вкладок и групп удалённых пакетов с `deletedAt = now` и
+  дедупликацией. Сервис: `clearTrash` переиспользует `tombstonesForBatch`, приватный
+  `pruneTrashInternal()` пишет одной транзакцией по `trash` + `tombstones` и вызывается после
+  `deleteTabs`, `deleteGroup`, закрытия лишних вкладок в `applyInternal`, после `importData` и
+  один раз при первом `handle` после пробуждения SW (флаг в памяти, внутри очереди). RPC/UI и
+  `Snapshot` не менялись; ручная очистка/восстановление без изменений. Тесты:
+  `tests/trash.test.ts` (юнит-тесты ядра; интеграционный тест сервиса с `fake-indexeddb` не
+  добавлялся — пакет не установлен). Документация обновлена: `docs/03-data-model.md` §3.2,
+  `docs/02-architecture.md` §2.3/2.9, `docs/04-functional-spec.md` FR-TRASH-7,
+  `docs/05-ui-spec.md` (корзина). Версия приложения не менялась.
+- OPT-04…OPT-07 не выполнялись.
+
 **Изменения v0.2.3:**
 - исправлен баг дублированных пустых групп: при Pull без действующих привязок групп
   (`storage.session` очищается при перезапуске браузера/обновлении расширения) live-группа

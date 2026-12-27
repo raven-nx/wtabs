@@ -8,6 +8,7 @@ import { assignSequentialKeys, compareBySortKey, keyAfter, maxKey, sortByKey } f
 import { buildFlatOrder, isNewTabUrl, isOpenableUrl, isRestorableUrl, unrestorableReason } from '../core/plan';
 import { pullSession } from '../core/pull';
 import { computeDiff, matchSessionToLive } from '../core/reconcile';
+import { planTrashCleanup, tombstonesForBatch } from '../core/trash';
 import {
   countExportData,
   EXPORT_FORMAT,
@@ -130,6 +131,8 @@ export class WTabsService {
   private readonly adapter: BrowserAdapter;
   private readonly ready: Promise<void>;
   private queue: Promise<unknown> = Promise.resolve();
+  /** Флаг в памяти экземпляра SW: автоочистка корзины при первом handle после пробуждения. */
+  private startupPruneDone = false;
 
   constructor(adapter: BrowserAdapter) {
     this.adapter = adapter;
@@ -140,6 +143,10 @@ export class WTabsService {
   handle(method: string, params?: unknown): Promise<unknown> {
     return this.enqueue(async () => {
       await this.ready;
+      if (!this.startupPruneDone) {
+        await this.pruneTrashInternal();
+        this.startupPruneDone = true;
+      }
       return this.dispatch(method, params);
     });
   }
@@ -444,6 +451,7 @@ export class WTabsService {
         tabs: snapshotTabs,
       };
       await repo.putTrashBatch(batch);
+      await this.pruneTrashInternal();
       await this.adapter.removeTabs(matched.newLive.map((t) => t.nativeId));
       report.closed += matched.newLive.length;
     }
@@ -727,6 +735,7 @@ export class WTabsService {
     for (const tab of selected) void tx.objectStore('tabs').delete(tab.id);
     await tx.done;
     await repo.saveRuntime(runtime);
+    await this.pruneTrashInternal();
   }
 
   // ---------- Группы ----------
@@ -801,6 +810,7 @@ export class WTabsService {
     void tx.objectStore('groups').delete(groupId);
     await tx.done;
     await repo.saveRuntime(runtime);
+    await this.pruneTrashInternal();
   }
 
   // ---------- Корзина ----------
@@ -899,16 +909,10 @@ export class WTabsService {
     const ts = Date.now();
     const tombstones = new Map<string, Tombstone>();
     for (const batch of batches) {
-      for (const t of batch.tabs) {
-        const id = `tab:${t.id}`;
-        if (!tombstones.has(id)) {
-          tombstones.set(id, { id, entityType: 'tab', entityId: t.id, deletedAt: ts });
-        }
-      }
-      for (const g of batch.groups) {
-        const id = `group:${g.id}`;
-        if (!tombstones.has(id)) {
-          tombstones.set(id, { id, entityType: 'group', entityId: g.id, deletedAt: ts });
+      for (const tombstone of tombstonesForBatch(batch, ts)) {
+        const existing = tombstones.get(tombstone.id);
+        if (!existing || tombstone.deletedAt > existing.deletedAt) {
+          tombstones.set(tombstone.id, tombstone);
         }
       }
     }
@@ -917,6 +921,22 @@ export class WTabsService {
     for (const tombstone of tombstones.values()) void tx.objectStore('tombstones').put(tombstone);
     void tx.objectStore('trash').clear();
     await tx.done;
+  }
+
+  /**
+   * Автоочистка корзины по лимитам (возраст и число пакетов) с записью Tombstone.
+   * Выполняется внутри очереди сервиса; если удалять нечего — в БД не пишет.
+   */
+  private async pruneTrashInternal(): Promise<number> {
+    const db = await getDb();
+    const batches = await db.getAll('trash');
+    const plan = planTrashCleanup(batches, Date.now());
+    if (plan.removed.length === 0) return 0;
+    const tx = db.transaction(['trash', 'tombstones'], 'readwrite');
+    for (const batch of plan.removed) void tx.objectStore('trash').delete(batch.id);
+    for (const tombstone of plan.tombstones) void tx.objectStore('tombstones').put(tombstone);
+    await tx.done;
+    return plan.removed.length;
   }
 
   // ---------- Открытие, вид, настройки ----------
@@ -1133,6 +1153,9 @@ export class WTabsService {
     runtime.groupBindings = {};
     runtime.orphanBindings = {};
     await repo.saveRuntime(runtime);
+
+    // Замена БД могла принести старую или слишком большую корзину.
+    await this.pruneTrashInternal();
 
     return result.report;
   }

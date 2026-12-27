@@ -1,5 +1,6 @@
 import type { BrowserAdapter } from '../browser/adapter';
-import { createDefaultView, fallbackTitle, isFieldType } from '../core/fields';
+import { createDefaultView, fallbackTitle } from '../core/fields';
+import { normalizeExportFile, normalizeView } from '../core/import';
 import { newId } from '../core/ids';
 import { planMove } from '../core/move';
 import type { MoveRequest } from '../core/move';
@@ -12,15 +13,12 @@ import type {
   ApplyReport,
   CaptureReport,
   ExportFile,
-  FieldDef,
-  FieldValue,
   ImportReport,
   LiveGroup,
   LiveTab,
   LocalSettings,
   MoveReport,
   RuntimeState,
-  SelectOption,
   Session,
   SessionSwitchMode,
   SessionSwitchResult,
@@ -29,7 +27,6 @@ import type {
   TabGroup,
   TabRecord,
   Tombstone,
-  TombstoneEntity,
   TrashBatch,
   ViewConfig,
 } from '../core/types';
@@ -80,39 +77,8 @@ function maxTopKey(tabs: readonly TabRecord[], groups: readonly TabGroup[]): str
   ]);
 }
 
-function normalizeView(raw: unknown): ViewConfig {
-  const def = createDefaultView();
-  const src = asObject(raw);
-  const mode = src.mode === 'expanded' ? 'expanded' : 'compact';
-  const urlDisplay =
-    src.urlDisplay === 'hover' || src.urlDisplay === 'hidden' || src.urlDisplay === 'under-title'
-      ? src.urlDisplay
-      : def.urlDisplay;
-  const visibleFields = Array.isArray(src.visibleFields)
-    ? src.visibleFields.filter((x): x is string => typeof x === 'string')
-    : def.visibleFields;
-  const fieldWidths: Record<string, number> = {};
-  if (src.fieldWidths && typeof src.fieldWidths === 'object') {
-    for (const [key, val] of Object.entries(src.fieldWidths as Record<string, unknown>)) {
-      if (typeof val === 'number' && Number.isFinite(val) && val > 0) fieldWidths[key] = val;
-    }
-  }
-  let sort: ViewConfig['sort'] = null;
-  if (src.sort && typeof src.sort === 'object') {
-    const s = src.sort as Record<string, unknown>;
-    if (isNonEmptyString(s.fieldId) && (s.direction === 'asc' || s.direction === 'desc')) {
-      sort = { fieldId: s.fieldId, direction: s.direction };
-    }
-  }
-  return { mode, urlDisplay, visibleFields, fieldWidths, sort, pinnedCollapsed: src.pinnedCollapsed === true };
-}
-
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
-}
-
-function numberOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 /** Валидация запроса на перемещение записей из RPC. */
@@ -151,171 +117,6 @@ function parseMoveRequest(raw: unknown): MoveRequest | null {
     default:
       return null;
   }
-}
-
-// ---------- валидация импорта ----------
-
-function normalizeImportedSession(raw: unknown): Session | null {
-  const o = asObject(raw);
-  if (!isNonEmptyString(o.id)) return null;
-  const now = Date.now();
-  return {
-    id: o.id,
-    name: typeof o.name === 'string' && o.name.trim() ? o.name.trim() : 'Сессия',
-    sortKey: isNonEmptyString(o.sortKey) ? o.sortKey : 'a0',
-    createdAt: numberOr(o.createdAt, now),
-    updatedAt: numberOr(o.updatedAt, now),
-    lastCapturedAt: typeof o.lastCapturedAt === 'number' ? o.lastCapturedAt : null,
-    lastAppliedAt: typeof o.lastAppliedAt === 'number' ? o.lastAppliedAt : null,
-    view: normalizeView(o.view),
-  };
-}
-
-function normalizeImportedGroup(raw: unknown, sessionIds: ReadonlySet<string>): TabGroup | null {
-  const o = asObject(raw);
-  if (!isNonEmptyString(o.id) || !isNonEmptyString(o.sessionId) || !sessionIds.has(o.sessionId)) return null;
-  const now = Date.now();
-  return {
-    id: o.id,
-    sessionId: o.sessionId,
-    name: typeof o.name === 'string' && o.name.trim() ? o.name.trim() : 'Группа',
-    color: isGroupColor(o.color) ? o.color : 'grey',
-    collapsed: Boolean(o.collapsed),
-    sortKey: isNonEmptyString(o.sortKey) ? o.sortKey : 'a0',
-    createdAt: numberOr(o.createdAt, now),
-    updatedAt: numberOr(o.updatedAt, now),
-  };
-}
-
-function sanitizeCustom(raw: unknown): Record<string, FieldValue> {
-  const out: Record<string, FieldValue> = {};
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (value === null || typeof value === 'string' || typeof value === 'boolean') {
-      out[key] = value;
-    } else if (typeof value === 'number' && Number.isFinite(value)) {
-      out[key] = value;
-    } else if (Array.isArray(value) && value.every((v) => typeof v === 'string')) {
-      out[key] = [...(value as string[])];
-    }
-  }
-  return out;
-}
-
-function normalizeImportedTab(
-  raw: unknown,
-  sessionIds: ReadonlySet<string>,
-  groups: ReadonlyMap<string, TabGroup>,
-): TabRecord | null {
-  const o = asObject(raw);
-  if (!isNonEmptyString(o.id) || !isNonEmptyString(o.sessionId) || !sessionIds.has(o.sessionId)) return null;
-  const now = Date.now();
-  const url = typeof o.url === 'string' ? o.url : '';
-  const title = typeof o.title === 'string' && o.title.trim() ? o.title : fallbackTitle(url);
-  const originalTitle =
-    typeof o.originalTitle === 'string' && o.originalTitle.trim() ? o.originalTitle : title;
-  const pinned = Boolean(o.pinned);
-  let groupId: string | null = null;
-  if (!pinned && isNonEmptyString(o.groupId)) {
-    const group = groups.get(o.groupId);
-    if (group && group.sessionId === o.sessionId) groupId = group.id;
-  }
-  return {
-    id: o.id,
-    sessionId: o.sessionId,
-    groupId,
-    url,
-    title,
-    originalTitle,
-    titleCustomized: Boolean(o.titleCustomized),
-    faviconUrl: typeof o.faviconUrl === 'string' && o.faviconUrl ? o.faviconUrl : null,
-    sortKey: isNonEmptyString(o.sortKey) ? o.sortKey : 'a0',
-    pinned,
-    favorite: Boolean(o.favorite),
-    read: Boolean(o.read),
-    custom: sanitizeCustom(o.custom),
-    createdAt: numberOr(o.createdAt, now),
-    updatedAt: numberOr(o.updatedAt, now),
-  };
-}
-
-function normalizeImportedOptions(raw: unknown): SelectOption[] {
-  if (!Array.isArray(raw)) return [];
-  const out: SelectOption[] = [];
-  for (const item of raw) {
-    const o = asObject(item);
-    if (!isNonEmptyString(o.id) || !isNonEmptyString(o.name)) continue;
-    const option: SelectOption = { id: o.id, name: o.name };
-    if (typeof o.color === 'string' && o.color) option.color = o.color;
-    out.push(option);
-  }
-  return out;
-}
-
-function normalizeImportedField(raw: unknown): FieldDef | null {
-  const o = asObject(raw);
-  if (!isNonEmptyString(o.id) || !isNonEmptyString(o.name) || !isFieldType(o.type)) return null;
-  const now = Date.now();
-  return {
-    id: o.id,
-    name: o.name.trim(),
-    type: o.type,
-    options: normalizeImportedOptions(o.options),
-    createdAt: numberOr(o.createdAt, now),
-    updatedAt: numberOr(o.updatedAt, now),
-  };
-}
-
-function normalizeImportedTrash(raw: unknown): TrashBatch | null {
-  const o = asObject(raw);
-  if (!isNonEmptyString(o.id) || !isNonEmptyString(o.originSessionId)) return null;
-  const sessionIds = new Set([o.originSessionId]);
-  const groups: TabGroup[] = [];
-  const groupMap = new Map<string, TabGroup>();
-  if (Array.isArray(o.groups)) {
-    for (const item of o.groups) {
-      const g = normalizeImportedGroup(item, sessionIds);
-      if (g && !groupMap.has(g.id)) {
-        groups.push(g);
-        groupMap.set(g.id, g);
-      }
-    }
-  }
-  const tabs: TabRecord[] = [];
-  if (Array.isArray(o.tabs)) {
-    for (const item of o.tabs) {
-      const t = normalizeImportedTab(item, sessionIds, groupMap);
-      if (t) tabs.push(t);
-    }
-  }
-  return {
-    id: o.id,
-    createdAt: numberOr(o.createdAt, Date.now()),
-    label: typeof o.label === 'string' && o.label.trim() ? o.label : 'Удалённые вкладки',
-    originSessionId: o.originSessionId,
-    originSessionName:
-      typeof o.originSessionName === 'string' && o.originSessionName.trim()
-        ? o.originSessionName
-        : 'Сессия',
-    groups,
-    tabs,
-  };
-}
-
-const TOMBSTONE_TYPES: readonly TombstoneEntity[] = ['session', 'group', 'tab', 'field'];
-
-function normalizeImportedTombstone(raw: unknown): Tombstone | null {
-  const o = asObject(raw);
-  if (!isNonEmptyString(o.entityId) || !isNonEmptyString(o.id)) return null;
-  if (typeof o.entityType !== 'string' || !(TOMBSTONE_TYPES as readonly string[]).includes(o.entityType)) {
-    return null;
-  }
-  return {
-    id: o.id,
-    entityType: o.entityType as TombstoneEntity,
-    entityId: o.entityId,
-    deletedAt: numberOr(o.deletedAt, Date.now()),
-  };
 }
 
 // ---------- сервис ----------
@@ -1282,94 +1083,9 @@ export class WTabsService {
   }
 
   private async importData(rawFile: unknown): Promise<ImportReport> {
-    const file = asObject(rawFile);
-    if (file.format !== EXPORT_FORMAT) {
-      throw new ServiceError('IMPORT_INVALID', 'Файл не является резервной копией WTabs');
-    }
-    if (file.schemaVersion !== EXPORT_SCHEMA_VERSION) {
-      throw new ServiceError(
-        'IMPORT_VERSION',
-        `Неподдерживаемая версия формата: ${String(file.schemaVersion)}. Ожидается ${EXPORT_SCHEMA_VERSION}.`,
-      );
-    }
-    const data = asObject(file.data);
-    if (!Array.isArray(data.sessions) || !Array.isArray(data.tabs) || !Array.isArray(data.groups)) {
-      throw new ServiceError('IMPORT_INVALID', 'Файл повреждён: отсутствуют обязательные разделы');
-    }
-
-    let skipped = 0;
-
-    const sessions: Session[] = [];
-    const sessionIds = new Set<string>();
-    for (const raw of data.sessions) {
-      const s = normalizeImportedSession(raw);
-      if (!s || sessionIds.has(s.id)) {
-        skipped += 1;
-        continue;
-      }
-      sessions.push(s);
-      sessionIds.add(s.id);
-    }
-
-    const groups: TabGroup[] = [];
-    const groupMap = new Map<string, TabGroup>();
-    if (Array.isArray(data.groups)) {
-      for (const raw of data.groups) {
-        const g = normalizeImportedGroup(raw, sessionIds);
-        if (!g || groupMap.has(g.id)) {
-          skipped += 1;
-          continue;
-        }
-        groups.push(g);
-        groupMap.set(g.id, g);
-      }
-    }
-
-    const tabs: TabRecord[] = [];
-    const tabIds = new Set<string>();
-    for (const raw of data.tabs) {
-      const t = normalizeImportedTab(raw, sessionIds, groupMap);
-      if (!t || tabIds.has(t.id)) {
-        skipped += 1;
-        continue;
-      }
-      tabs.push(t);
-      tabIds.add(t.id);
-    }
-
-    const fields: FieldDef[] = [];
-    const fieldIds = new Set<string>();
-    if (Array.isArray(data.fields)) {
-      for (const raw of data.fields) {
-        const f = normalizeImportedField(raw);
-        if (!f || fieldIds.has(f.id)) {
-          skipped += 1;
-          continue;
-        }
-        fields.push(f);
-        fieldIds.add(f.id);
-      }
-    }
-
-    const trash: TrashBatch[] = [];
-    if (Array.isArray(data.trash)) {
-      for (const raw of data.trash) {
-        const b = normalizeImportedTrash(raw);
-        if (!b) {
-          skipped += 1;
-          continue;
-        }
-        trash.push(b);
-      }
-    }
-
-    const tombstones: Tombstone[] = [];
-    if (Array.isArray(data.tombstones)) {
-      for (const raw of data.tombstones) {
-        const t = normalizeImportedTombstone(raw);
-        if (t) tombstones.push(t);
-      }
-    }
+    const result = normalizeExportFile(rawFile);
+    if (!result.ok) throw new ServiceError(result.code, result.message);
+    const { sessions, groups, tabs, fields, trash, tombstones } = result.data;
 
     // Замена целиком в одной транзакции.
     const db = await getDb();
@@ -1385,6 +1101,7 @@ export class WTabsService {
     await tx.done;
 
     // Активную сессию выбираем из нового набора, привязки сбрасываем.
+    const sessionIds = new Set(sessions.map((s) => s.id));
     const prevActive = await repo.getActiveSessionId();
     const nextActive =
       prevActive && sessionIds.has(prevActive) ? prevActive : (sessions[0]?.id ?? null);
@@ -1395,13 +1112,6 @@ export class WTabsService {
     runtime.orphanBindings = {};
     await repo.saveRuntime(runtime);
 
-    return {
-      sessions: sessions.length,
-      groups: groups.length,
-      tabs: tabs.length,
-      fields: fields.length,
-      trash: trash.length,
-      skipped,
-    };
+    return result.report;
   }
 }

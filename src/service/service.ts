@@ -187,6 +187,8 @@ export class WTabsService {
     switch (method) {
       case 'getSnapshot':
         return this.getSnapshot();
+      case 'getTrash':
+        return this.getTrashInternal();
       case 'capture':
         return this.captureInternal();
       case 'apply':
@@ -1020,21 +1022,27 @@ export class WTabsService {
 
   // ---------- Снимок ----------
 
+  private async getTrashInternal(): Promise<TrashBatch[]> {
+    const batches = await repo.getAllTrash();
+    return [...batches].sort((a, b) => b.createdAt - a.createdAt);
+  }
+
   private async getSnapshot(): Promise<Snapshot> {
-    const [settings, sessionsRaw, fields, trashRaw, activeId, db] = await Promise.all([
+    // Корзина целиком в горячий путь не читается: только db.count('trash'), а список — через getTrash.
+    const [settings, sessionsRaw, fields, activeId, tabCounts, db] = await Promise.all([
       repo.getSettings(),
       repo.getAllSessions(),
       repo.getAllFields(),
-      repo.getAllTrash(),
       repo.getActiveSessionId(),
+      repo.getTabCountsBySession(),
       getDb(),
     ]);
+    const trashCount = await db.count('trash');
     const sessions = sortByKey(sessionsRaw);
-    const summaries: SessionSummary[] = [];
-    for (const s of sessions) {
-      const tabCount = await db.countFromIndex('tabs', 'bySession', s.id);
-      summaries.push({ ...s, tabCount });
-    }
+    const summaries: SessionSummary[] = sessions.map((s) => ({
+      ...s,
+      tabCount: tabCounts[s.id] ?? 0,
+    }));
 
     let activeSession = sessions.find((s) => s.id === activeId) ?? null;
     if (!activeSession && sessions.length > 0) {
@@ -1063,7 +1071,6 @@ export class WTabsService {
     const runtime = await repo.getRuntime();
     const match = matchSessionToLive(tabs, live, runtime.bindings, this.orphanIdSet(runtime));
     const diff = computeDiff(tabs, groups, live, match);
-    const trash = [...trashRaw].sort((a, b) => b.createdAt - a.createdAt);
 
     return {
       activeSessionId: activeSession ? activeSession.id : null,
@@ -1071,7 +1078,7 @@ export class WTabsService {
       groups,
       tabs,
       fields: [...fields].sort((a, b) => a.createdAt - b.createdAt),
-      trash,
+      trashCount,
       live,
       newLive: match.newLive,
       missingIds: match.missing.map((t) => t.id),

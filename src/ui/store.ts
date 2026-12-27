@@ -17,6 +17,7 @@ import type {
   Snapshot,
   TabGroup,
   TabRecord,
+  TrashBatch,
   ViewConfig,
 } from '../core/types';
 import {
@@ -80,6 +81,11 @@ interface UiState {
   search: string;
   dialog: Dialog | null;
   trashOpen: boolean;
+  /** Пакеты корзины; null — ещё не загружены (ленивая загрузка через RPC `getTrash`). */
+  trashBatches: TrashBatch[] | null;
+  trashLoading: boolean;
+  /** Текст ошибки загрузки корзины; null — ошибки нет. */
+  trashError: string | null;
   settingsOpen: boolean;
   editingTabId: string | null;
   editingGroupId: string | null;
@@ -97,6 +103,9 @@ export const state = reactive<UiState>({
   search: '',
   dialog: null,
   trashOpen: false,
+  trashBatches: null,
+  trashLoading: false,
+  trashError: null,
   settingsOpen: false,
   editingTabId: null,
   editingGroupId: null,
@@ -176,6 +185,7 @@ export function applyAppearance(settings: LocalSettings): void {
 let refreshSeq = 0;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let initStarted = false;
+let trashSeq = 0;
 
 function applySnapshot(snap: Snapshot): void {
   state.snapshot = snap;
@@ -199,6 +209,8 @@ async function refreshSnapshot(): Promise<boolean> {
     const snap = await rpc.call<Snapshot>('getSnapshot');
     if (seq !== refreshSeq) return true;
     applySnapshot(snap);
+    // Список пакетов не входит в снимок: пока корзина открыта, обновляем его вместе со счётчиком.
+    if (state.trashOpen) void loadTrash(true);
     return true;
   } catch (error) {
     if (seq !== refreshSeq) return true;
@@ -614,8 +626,40 @@ export function requestDeleteGroup(group: TabGroup): void {
 
 // ---------- Корзина ----------
 
+/** Загрузить список пакетов корзины через RPC `getTrash`. force — перечитать даже при кеше. */
+export async function loadTrash(force = false): Promise<void> {
+  if (!force && (state.trashBatches !== null || state.trashLoading)) return;
+  const seq = (trashSeq += 1);
+  state.trashLoading = true;
+  state.trashError = null;
+  try {
+    const batches = await rpc.call<TrashBatch[]>('getTrash');
+    if (seq !== trashSeq) return;
+    state.trashBatches = batches;
+  } catch (error) {
+    if (seq !== trashSeq) return;
+    const message = errorText(error);
+    if (state.trashBatches === null) state.trashError = message;
+    else toast('error', message);
+  } finally {
+    if (seq === trashSeq) state.trashLoading = false;
+  }
+}
+
+export function openTrash(): void {
+  state.trashOpen = true;
+  // Каждый показ начинается с загрузки: пока данных нет — рисуется состояние загрузки.
+  state.trashBatches = null;
+  state.trashError = null;
+  void loadTrash(true);
+}
+
+export function closeTrash(): void {
+  state.trashOpen = false;
+}
+
 export async function restoreTrash(batchId: string): Promise<void> {
-  const batch = state.snapshot?.trash.find((b) => b.id === batchId);
+  const batch = state.trashBatches?.find((b) => b.id === batchId);
   try {
     await rpc.call('restoreTrash', { batchId });
     await refreshSnapshot();
@@ -627,11 +671,12 @@ export async function restoreTrash(batchId: string): Promise<void> {
 
 export function requestClearTrash(): void {
   const snap = state.snapshot;
-  if (!snap || snap.trash.length === 0) return;
+  const count = snap?.trashCount ?? 0;
+  if (!snap || count === 0) return;
   state.dialog = {
     kind: 'confirm',
     title: 'Очистить корзину?',
-    message: `${batchesCount(snap.trash.length)}. ${t.trashWillBeDeleted}`,
+    message: `${batchesCount(count)}. ${t.trashWillBeDeleted}`,
     confirmLabel: t.trashClear,
     danger: true,
     run: async () => {

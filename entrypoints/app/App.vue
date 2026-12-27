@@ -20,7 +20,7 @@ const searchInput = ref<HTMLInputElement | null>(null);
 const sessions = computed(() => state.snapshot?.sessions ?? []);
 const activeId = computed(() => state.snapshot?.activeSessionId ?? '');
 const diffCount = computed(() => store.totalDiff());
-const trashCount = computed(() => state.snapshot?.trash.length ?? 0);
+const trashCount = computed(() => state.snapshot?.trashCount ?? 0);
 const trashTitle = computed(() =>
   trashCount.value > 0 ? `${t.trash}: ${recordsCount(trashCount.value)}` : t.trash,
 );
@@ -107,7 +107,7 @@ function onKeydown(event: KeyboardEvent): void {
     }
     if (state.trashOpen) {
       event.preventDefault();
-      state.trashOpen = false;
+      store.closeTrash();
       return;
     }
     if (state.editingTabId !== null || state.editingGroupId !== null) {
@@ -282,7 +282,7 @@ onBeforeUnmount(() => {
         class="wt-icon-btn wt-icon-wrap"
         :title="trashTitle"
         :aria-label="t.trash"
-        @click="state.trashOpen = true"
+        @click="store.openTrash()"
       >
         <span aria-hidden="true">🗑</span>
         <span v-if="trashCount > 0" class="trash-dot" aria-hidden="true"></span>

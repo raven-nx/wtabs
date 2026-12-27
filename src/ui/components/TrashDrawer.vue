@@ -11,12 +11,12 @@ import {
   tabsCount,
 } from '../texts';
 
-const batches = computed(() => state.snapshot?.trash ?? []);
+const batches = computed(() => state.trashBatches ?? []);
 </script>
 
 <template>
   <template v-if="state.trashOpen">
-    <div class="drawer-backdrop" @mousedown="state.trashOpen = false"></div>
+    <div class="drawer-backdrop" @mousedown="store.closeTrash()"></div>
     <aside class="drawer" role="dialog" aria-modal="true" :aria-label="t.trashTitle">
       <header class="drawer-head">
         <h2 class="drawer-title">
@@ -26,7 +26,7 @@ const batches = computed(() => state.snapshot?.trash ?? []);
         <button
           type="button"
           class="wt-btn wt-btn-sm wt-btn-danger-outline"
-          :disabled="batches.length === 0"
+          :disabled="batches.length === 0 || state.trashLoading"
           @click="store.requestClearTrash()"
         >
           {{ t.trashClear }}
@@ -36,14 +36,27 @@ const batches = computed(() => state.snapshot?.trash ?? []);
           class="wt-icon-btn"
           :title="t.close"
           :aria-label="t.close"
-          @click="state.trashOpen = false"
+          @click="store.closeTrash()"
         >
           ×
         </button>
       </header>
 
       <div class="drawer-body">
-        <div v-if="batches.length === 0" class="drawer-empty">
+        <div v-if="state.trashBatches === null" class="drawer-empty">
+          <template v-if="state.trashError">
+            <div class="empty-title">{{ t.trashLoadError }}</div>
+            <div class="wt-muted">{{ state.trashError }}</div>
+            <div class="empty-actions">
+              <button type="button" class="wt-btn wt-btn-sm" @click="store.loadTrash(true)">
+                {{ t.retry }}
+              </button>
+            </div>
+          </template>
+          <div v-else class="wt-muted">{{ t.loading }}</div>
+        </div>
+
+        <div v-else-if="batches.length === 0" class="drawer-empty">
           <div class="empty-title">{{ t.trashEmpty }}</div>
           <div class="wt-muted">{{ t.trashEmptyHint }}</div>
         </div>
@@ -141,6 +154,11 @@ const batches = computed(() => state.snapshot?.trash ?? []);
 .empty-title {
   font-size: var(--wt-font-size-lg);
   font-weight: 600;
+}
+
+.empty-actions {
+  display: flex;
+  justify-content: center;
 }
 
 .batch {

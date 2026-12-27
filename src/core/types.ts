@@ -182,7 +182,8 @@ export interface Snapshot {
   groups: TabGroup[];
   tabs: TabRecord[];
   fields: FieldDef[];
-  trash: TrashBatch[];
+  /** Число пакетов в корзине; сами пакеты загружаются отдельно RPC `getTrash`. */
+  trashCount: number;
   live: LiveTab[];
   newLive: LiveTab[];
   missingIds: string[];

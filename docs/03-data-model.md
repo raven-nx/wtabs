@@ -343,7 +343,7 @@ interface Snapshot {
   groups: TabGroup[];          // активной сессии
   tabs: TabRecord[];           // активной сессии
   fields: FieldDef[];          // пользовательские поля (глобальные)
-  trash: TrashBatch[];
+  trashCount: number;          // число пакетов в корзине; список — отдельный RPC getTrash
   live: LiveTab[];             // управляемое окно (без служебных вкладок)
   newLive: LiveTab[];          // live-вкладки без пары в базе (баннер «Новые вкладки»)
   missingIds: string[];        // id записей активной сессии, отсутствующих в браузере
@@ -352,6 +352,10 @@ interface Snapshot {
   activeView: ViewConfig | null;
 }
 ```
+
+Пакеты корзины в `Snapshot` не входят: `getSnapshot` отдаёт только `trashCount`, а список
+`TrashBatch[]` (сортировка по `createdAt` по убыванию) возвращает RPC `getTrash` по требованию
+UI. `Snapshot.trashCount` и `SessionSummary.tabCount` всегда согласованы с БД.
 
 UI сам строит `view` из `activeView`; локальные временные переключатели (например, поиск)
 живут в сторе и не сохраняются.

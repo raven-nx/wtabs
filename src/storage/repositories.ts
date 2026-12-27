@@ -42,6 +42,25 @@ export async function getTabsBySession(sessionId: string): Promise<TabRecord[]> 
   return (await getDb()).getAllFromIndex('tabs', 'bySession', sessionId);
 }
 
+/**
+ * Число записей по сессиям за один readonly-проход по индексу `bySession`
+ * (курсор по ключам, без чтения значений). Сессии без записей отсутствуют в результате.
+ */
+export async function getTabCountsBySession(): Promise<Record<string, number>> {
+  const db = await getDb();
+  const tx = db.transaction('tabs', 'readonly');
+  const index = tx.store.index('bySession');
+  const counts: Record<string, number> = {};
+  let cursor = await index.openKeyCursor();
+  while (cursor) {
+    const sessionId = String(cursor.key);
+    counts[sessionId] = (counts[sessionId] ?? 0) + 1;
+    cursor = await cursor.continue();
+  }
+  await tx.done;
+  return counts;
+}
+
 export async function getAllTabs(): Promise<TabRecord[]> {
   return (await getDb()).getAll('tabs');
 }

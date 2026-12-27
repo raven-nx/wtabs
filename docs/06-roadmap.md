@@ -178,6 +178,30 @@ Google Drive / WebDAV) поверх формата экспорта, шифро�
   `docs/05-ui-spec.md` (корзина). Версия приложения не менялась.
 - OPT-04…OPT-07 не выполнялись.
 
+**Ветка `feat/snapshot-lazy-trash` (от актуальной `main`):**
+- **OPT-04 выполнено:** `getSnapshot` больше не читает корзину целиком и не делает N
+  последовательных `countFromIndex`. `Snapshot.trash` заменён на `trashCount`
+  (`src/core/types.ts`), сервис отдаёт `trashCount = await db.count('trash')`, а счётчики
+  записей сессий берёт одним `readonly`-курсором по ключам индекса `bySession`
+  (`getTabCountsBySession()` в `src/storage/repositories.ts`, без чтения значений). Новый RPC
+  `getTrash` возвращает пакеты корзины по убыванию `createdAt`. UI (`src/ui/store.ts`):
+  `trashBatches`/`trashLoading`/`trashError`, `loadTrash(force?)`, `openTrash()`/`closeTrash()`;
+  при открытой корзине каждый `refreshSnapshot()` перечитывает список, при открытии
+  показывается загрузка, при ошибке — «Повторить»; `restoreTrash` ищет пакет в
+  `state.trashBatches`, `requestClearTrash` и индикатор в `App.vue` используют `trashCount`,
+  `TrashDrawer.vue` показывает «Корзина пуста» только после загрузки. Контракты
+  `restoreTrash`/`clearTrash`/`deleteTabs`/`deleteGroup`/`apply`/`importData`/`exportData` не
+  менялись; ручная очистка, восстановление, автоочистка и импорт/экспорт работают как раньше.
+  В `devDependencies` добавлен `fake-indexeddb`; тестовый хелпер `tests/idb-setup.ts`
+  (глобальный `fake-indexeddb/auto`, чистая БД и `resetDbCache()` на каждый тест),
+  `tests/fake-browser.ts` и `tests/fake-adapter.ts`. Новые тесты:
+  `tests/repository.test.ts` (`getTabCountsBySession`) и `tests/service-trash.test.ts`
+  (`getSnapshot`/`getTrash`, удаление/восстановление/очистка, `apply`, автоочистка при первом
+  `handle`, `importData`); всего 127 тестов. Документация обновлена:
+  `docs/02-architecture.md` §2.3/2.9/2.10/2.13, `docs/03-data-model.md` §3.6,
+  `docs/05-ui-spec.md` (корзина), `docs/06-roadmap.md`. Версия приложения не менялась.
+- OPT-05…OPT-07 не выполнялись.
+
 **Изменения v0.2.3:**
 - исправлен баг дублированных пустых групп: при Pull без действующих привязок групп
   (`storage.session` очищается при перезапуске браузера/обновлении расширения) live-группа

@@ -183,6 +183,7 @@ export const t = {
   trashOrigin: 'Сессия:',
   trashClosedAtApply: 'Закрыты при применении',
   trashWillBeDeleted: 'Пакеты корзины будут удалены безвозвратно. Восстановить их будет нельзя.',
+  trashLoadError: 'Не удалось загрузить корзину',
 
   // Настройки
   settingsTitle: 'Настройки',

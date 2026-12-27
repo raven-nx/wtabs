@@ -4,7 +4,14 @@ import { normalizeExportFile, normalizeView } from '../core/import';
 import { newId } from '../core/ids';
 import { planMove } from '../core/move';
 import type { MoveRequest } from '../core/move';
-import { assignSequentialKeys, compareBySortKey, keyAfter, maxKey, sortByKey } from '../core/order';
+import {
+  assignSequentialKeys,
+  compareBySortKey,
+  keyAfter,
+  maxKey,
+  planRebalance,
+  sortByKey,
+} from '../core/order';
 import { buildFlatOrder, isNewTabUrl, isOpenableUrl, isRestorableUrl, unrestorableReason } from '../core/plan';
 import { pullSession } from '../core/pull';
 import { computeDiff, matchSessionToLive } from '../core/reconcile';
@@ -370,6 +377,9 @@ export class WTabsService {
     for (const tab of result.tabs) void tx.objectStore('tabs').put(tab);
     for (const group of result.groups) void tx.objectStore('groups').put(group);
     await tx.done;
+
+    // Pull пересобирает ключи, но перебалансировка остаётся страховкой инвариантов.
+    await this.rebalanceSessionIfNeeded(session.id);
 
     runtime.bindings = result.bindings;
     runtime.groupBindings = result.groupBindings;
@@ -993,7 +1003,69 @@ export class WTabsService {
     ]);
     const result = planMove(tabs, groups, request, Date.now());
     if (result.changed.length > 0) await repo.putTabs(result.changed);
+    await this.rebalanceSessionIfNeeded(session.id);
     return { moved: result.moved, skipped: result.skipped, reason: result.reason };
+  }
+
+  /**
+   * Перебалансировка fractional-ключей сессии по контейнерам:
+   * закреплённые (`pinned && groupId === null`), верхний уровень
+   * (незакреплённые `groupId === null` + все группы), записи каждой группы.
+   * Изменённые сущности пишутся одной readwrite-транзакцией с `updatedAt = Date.now()`;
+   * если изменений нет — в БД не пишет. Возвращает число изменённых сущностей.
+   */
+  private async rebalanceSessionIfNeeded(sessionId: string): Promise<number> {
+    const [tabs, groups] = await Promise.all([
+      repo.getTabsBySession(sessionId),
+      repo.getGroupsBySession(sessionId),
+    ]);
+    if (tabs.length === 0 && groups.length === 0) return 0;
+
+    const tabById = new Map(tabs.map((tab) => [tab.id, tab]));
+    const groupById = new Map(groups.map((group) => [group.id, group]));
+    const tabKeys = new Map<string, string>();
+    const groupKeys = new Map<string, string>();
+
+    const collectTabChanges = (items: readonly { id: string; sortKey: string }[]): void => {
+      for (const change of planRebalance(items)) tabKeys.set(change.id, change.sortKey);
+    };
+
+    collectTabChanges(tabs.filter((tab) => tab.pinned && tab.groupId === null));
+
+    const topItems: Array<{ id: string; sortKey: string }> = [
+      ...tabs.filter((tab) => !tab.pinned && tab.groupId === null),
+      ...groups,
+    ];
+    for (const change of planRebalance(topItems)) {
+      if (tabById.has(change.id)) tabKeys.set(change.id, change.sortKey);
+      else if (groupById.has(change.id)) groupKeys.set(change.id, change.sortKey);
+    }
+
+    for (const group of groups) {
+      collectTabChanges(tabs.filter((tab) => !tab.pinned && tab.groupId === group.id));
+    }
+
+    const now = Date.now();
+    const changedTabs: TabRecord[] = [];
+    for (const [id, sortKey] of tabKeys) {
+      const tab = tabById.get(id);
+      if (!tab || tab.sortKey === sortKey) continue;
+      changedTabs.push({ ...tab, sortKey, updatedAt: now });
+    }
+    const changedGroups: TabGroup[] = [];
+    for (const [id, sortKey] of groupKeys) {
+      const group = groupById.get(id);
+      if (!group || group.sortKey === sortKey) continue;
+      changedGroups.push({ ...group, sortKey, updatedAt: now });
+    }
+    if (changedTabs.length === 0 && changedGroups.length === 0) return 0;
+
+    const db = await getDb();
+    const tx = db.transaction(['tabs', 'groups'], 'readwrite');
+    for (const tab of changedTabs) void tx.objectStore('tabs').put(tab);
+    for (const group of changedGroups) void tx.objectStore('groups').put(group);
+    await tx.done;
+    return changedTabs.length + changedGroups.length;
   }
 
   private async updateView(patch: Record<string, unknown>): Promise<ViewConfig> {

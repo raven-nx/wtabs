@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('wxt/browser', async () => await import('./fake-browser'));
 
 import type { ExportFileV2 } from '../src/core/export-format';
-import { EXPORT_SCHEMA_VERSION } from '../src/core/export-format';
+import { EXPORT_SCHEMA_VERSION, formatExportJson } from '../src/core/export-format';
 import { MAX_IMPORT_FILE_BYTES } from '../src/core/import';
 import type { ImportReport, LocalSettings, Snapshot, TrashBatch } from '../src/core/types';
 import { WTabsService } from '../src/service/service';
@@ -52,6 +52,42 @@ describe('настройки: compressExport', () => {
   });
 });
 
+describe('настройки: prettyExport', () => {
+  beforeEach(() => {
+    resetBrowserStorage();
+  });
+
+  it('по умолчанию true; saveSettings принимает только boolean', async () => {
+    expect((await repo.getSettings()).prettyExport).toBe(true);
+
+    await repo.saveSettings({ prettyExport: false });
+    expect((await repo.getSettings()).prettyExport).toBe(false);
+
+    await repo.saveSettings({ prettyExport: 'да' as unknown as boolean });
+    expect((await repo.getSettings()).prettyExport).toBe(true);
+  });
+
+  it('сервис updateSettings сохраняет prettyExport и игнорирует неизвестные/неверные поля', async () => {
+    const adapter = new FakeAdapter();
+    const service = new WTabsService(adapter);
+
+    const updated = (await service.handle('updateSettings', {
+      patch: { prettyExport: false, unknownField: 'x' },
+    })) as LocalSettings;
+    expect(updated.prettyExport).toBe(false);
+
+    const snap = (await service.handle('getSnapshot')) as Snapshot;
+    expect(snap.settings.prettyExport).toBe(false);
+
+    const ignored = (await service.handle('updateSettings', {
+      patch: { prettyExport: 'no', compressExport: 'yes', theme: 'neon' },
+    })) as LocalSettings;
+    expect(ignored.prettyExport).toBe(false);
+    expect(ignored.compressExport).toBe(false);
+    expect(ignored.theme).toBe('system');
+  });
+});
+
 describe('экспорт/импорт: транспорт gzip и обычный JSON', () => {
   let service: WTabsService;
 
@@ -66,7 +102,8 @@ describe('экспорт/импорт: транспорт gzip и обычный
     ]);
     const batch: TrashBatch = {
       id: 'b1',
-      createdAt: 1_700_000_000_000,
+      // Свежий пакет: старые пакеты автоочистка удаляет при первом handle сервиса.
+      createdAt: Date.now(),
       label: 'Пакет',
       originSessionId: 's1',
       originSessionName: 'Основная',
@@ -76,8 +113,8 @@ describe('экспорт/импорт: транспорт gzip и обычный
     await repo.putTrashBatch(batch);
   });
 
-  it('exportData не меняет конверт v2 и не экспортирует настройку compressExport', async () => {
-    await repo.saveSettings({ compressExport: true });
+  it('exportData не меняет конверт v2 и не экспортирует настройки compressExport и prettyExport', async () => {
+    await repo.saveSettings({ compressExport: true, prettyExport: false });
     const file = (await service.handle('exportData', { includeTrash: false })) as ExportFileV2;
 
     expect(EXPORT_SCHEMA_VERSION).toBe(2);
@@ -87,7 +124,11 @@ describe('экспорт/импорт: транспорт gzip и обычный
     expect(file.data.trash).toEqual([]);
     expect(file.data.tabs).toHaveLength(2);
     expect(Object.prototype.hasOwnProperty.call(file, 'compressExport')).toBe(false);
-    expect(JSON.stringify(file)).not.toContain('compressExport');
+    expect(Object.prototype.hasOwnProperty.call(file, 'prettyExport')).toBe(false);
+    const serialized = JSON.stringify(file);
+    expect(serialized).not.toContain('compressExport');
+    expect(serialized).not.toContain('prettyExport');
+    expect(Object.prototype.hasOwnProperty.call(file, 'settings')).toBe(false);
   });
 
   it('обычный JSON и gzip декодируются по сигнатуре и проходят импорт без потерь', async () => {
@@ -113,5 +154,34 @@ describe('экспорт/импорт: транспорт gzip и обычный
     expect(report.sessions).toBe(1);
     expect(report.tabs).toBe(2);
     expect(report.trash).toBe(0);
+  });
+
+  testGzip('gzip-транспорт в читаемом и компактном виде декодируется и импортируется', async () => {
+    for (const pretty of [true, false]) {
+      const file = (await service.handle('exportData', { includeTrash: true })) as ExportFileV2;
+      const json = formatExportJson(file, pretty);
+      if (pretty) {
+        expect(json).toContain('\n  "format": "wtabs-backup"');
+        expect(json).toContain('\n  "data": {');
+      } else {
+        expect(json).not.toContain('\n');
+        expect(json.startsWith('{"format":"wtabs-backup","schemaVersion":2,"exportedAt":')).toBe(true);
+      }
+
+      const compressed = await gzipBytes(new TextEncoder().encode(json));
+      expect(isGzipBytes(compressed)).toBe(true);
+      const text = await decodeBackupBytes(compressed, MAX_IMPORT_FILE_BYTES);
+      expect(text).toBe(json);
+
+      const parsed = JSON.parse(text) as ExportFileV2;
+      expect(parsed.schemaVersion).toBe(2);
+      expect(parsed.meta.includeTrash).toBe(true);
+      expect(parsed.data.trash).toHaveLength(1);
+
+      const report = (await service.handle('importData', { file: parsed })) as ImportReport;
+      expect(report.sessions).toBe(1);
+      expect(report.tabs).toBe(2);
+      expect(report.trash).toBe(1);
+    }
   });
 });

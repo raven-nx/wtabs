@@ -3,7 +3,7 @@
 
 import { computed, reactive } from 'vue';
 import type { MoveDirection, MovePosition, MoveRequest } from '../core/move';
-import { migrateExportToCurrent } from '../core/export-format';
+import { formatExportJson, migrateExportToCurrent } from '../core/export-format';
 import type {
   ApplyReport,
   CaptureReport,
@@ -779,8 +779,8 @@ function downloadBlob(blob: Blob, fileName: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
-function downloadJson(file: ExportFile, fileName: string): void {
-  const blob = new Blob([JSON.stringify(file)], { type: 'application/json' });
+function downloadJson(json: string, fileName: string): void {
+  const blob = new Blob([json], { type: 'application/json' });
   downloadBlob(blob, fileName);
 }
 
@@ -790,10 +790,13 @@ export async function exportData(): Promise<void> {
   try {
     const settings = state.snapshot?.settings;
     const includeTrash = settings?.includeTrashInExport ?? true;
+    const pretty = settings?.prettyExport ?? true;
     const file = await rpc.call<ExportFile>('exportData', { includeTrash }, 60_000);
+    // Один и тот же текст уходит и в gzip, и в обычный JSON (включая откат при ошибке сжатия).
+    const json = formatExportJson(file, pretty);
     if (settings?.compressExport && isGzipSupported()) {
       try {
-        const gz = await gzipBytes(new TextEncoder().encode(JSON.stringify(file)));
+        const gz = await gzipBytes(new TextEncoder().encode(json));
         const name = backupFileName(new Date(), true);
         downloadBlob(new Blob([new Uint8Array(gz)], { type: 'application/gzip' }), name);
         toast('success', `Файл резервной копии сохранён: ${name}.`);
@@ -803,7 +806,7 @@ export async function exportData(): Promise<void> {
       }
     }
     const name = backupFileName(new Date());
-    downloadJson(file, name);
+    downloadJson(json, name);
     toast('success', `Файл резервной копии сохранён: ${name}.`);
   } catch (error) {
     toast('error', errorText(error));

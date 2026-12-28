@@ -5,7 +5,15 @@ import { APP_VERSION } from '../../shared/defaults';
 import { isGzipSupported } from '../export-bytes';
 import { state } from '../store';
 import * as store from '../store';
-import { DISPLAY_LABELS, KIT_LABELS, SWITCH_MODE_LABELS, THEME_LABELS, t } from '../texts';
+import {
+  DISPLAY_LABELS,
+  EXPORT_FORMAT_LABELS,
+  KIT_LABELS,
+  SWITCH_MODE_LABELS,
+  THEME_LABELS,
+  t,
+} from '../texts';
+import type { ExportFormat } from '../texts';
 
 const settings = computed<LocalSettings | null>(() => state.snapshot?.settings ?? null);
 const fileInput = ref<HTMLInputElement | null>(null);
@@ -14,6 +22,10 @@ const gzipSupported = isGzipSupported();
 const THEMES: ReadonlyArray<LocalSettings['theme']> = ['system', 'light', 'dark'];
 const KITS: ReadonlyArray<LocalSettings['uiKit']> = ['flat', 'contrast'];
 const SWITCH_MODES = Object.keys(SWITCH_MODE_LABELS) as Array<LocalSettings['sessionSwitchMode']>;
+const EXPORT_FORMATS: ReadonlyArray<ExportFormat> = ['pretty', 'compact'];
+const exportFormat = computed<ExportFormat>(() =>
+  settings.value?.prettyExport === false ? 'compact' : 'pretty',
+);
 
 function setTheme(theme: LocalSettings['theme']): void {
   void store.updateSettings({ theme });
@@ -45,6 +57,10 @@ function onIncludeTrashChange(event: Event): void {
 function onCompressExportChange(event: Event): void {
   if (!gzipSupported) return;
   void store.updateSettings({ compressExport: (event.target as HTMLInputElement).checked });
+}
+
+function setExportFormat(format: ExportFormat): void {
+  void store.updateSettings({ prettyExport: format === 'pretty' });
 }
 
 function pickImportFile(): void {
@@ -182,6 +198,22 @@ async function onFileChange(event: Event): Promise<void> {
             <span>{{ t.compressExportLabel }}</span>
           </label>
           <div v-if="!gzipSupported" class="hint wt-muted">{{ t.compressExportUnsupported }}</div>
+          <div class="row">
+            <span class="row-label">{{ t.exportFormatLabel }}</span>
+            <div class="wt-seg" role="group" :aria-label="t.exportFormatLabel">
+              <button
+                v-for="format in EXPORT_FORMATS"
+                :key="format"
+                type="button"
+                :class="{ 'is-active': exportFormat === format }"
+                :aria-pressed="exportFormat === format"
+                @click="setExportFormat(format)"
+              >
+                {{ EXPORT_FORMAT_LABELS[format] }}
+              </button>
+            </div>
+          </div>
+          <div class="hint wt-muted">{{ t.exportFormatHint }}</div>
           <div class="hint wt-muted">{{ t.exportHint }}</div>
           <div class="hint wt-muted">{{ t.importHint }}</div>
         </section>

@@ -107,6 +107,11 @@ MV3 Service Worker может быть выгружен в любой момен
 | `pasteTabs` | *(M2)* копирование записей между сессиями |
 | `reorderSessions` | *(M2)* порядок сессий |
 
+После успешного выполнения мутирующего метода фон рассылает событие `state-changed`.
+Read-only методы (`READ_ONLY_RPC_METHODS`, `isReadOnlyRpcMethod`, `shouldBroadcastStateChanged`
+в `src/service/rpc.ts`: `getSnapshot`, `getTrash`, `exportData`) событие не порождают — иначе
+UI перезапускал бы загрузку снимка по кругу (например, `getTrash` при открытой корзине).
+
 Ошибки RPC имеют стабильные коды (`NOT_FOUND`, `VALIDATION`, `NO_ACTIVE_SESSION`,
 `BROWSER_API`, `IMPORT_INVALID`, `IMPORT_VERSION`, `INTERNAL`). UI показывает человекочитаемый
 текст, технические детали пишет в `console.error`.
@@ -442,7 +447,10 @@ interface RuntimeState {
 - Корзина в сторе: `trashBatches: TrashBatch[] | null` (`null` — не загружено),
   `trashLoading`/`trashError`, `loadTrash(force?)` → RPC `getTrash`, `openTrash()`/`closeTrash()`.
   Пока корзина открыта, каждый `refreshSnapshot()` (включая `state-changed`) перечитывает
-  пакеты; при открытии — сбрасывает кеш и показывает состояние загрузки.
+  пакеты; при открытии — сбрасывает кеш и показывает состояние загрузки. Сам `getTrash` —
+  read-only RPC и не порождает `state-changed`, поэтому цикл «снимок → `getTrash` → событие →
+  снимок» не возникает; кнопка «Очистить корзину» блокируется только при первичной загрузке
+  (`trashBatches === null`) или пустой корзине, но не во время фонового обновления списка.
 - Компоненты прототипа (`src/ui/components/`): `TabPane.vue` (заголовок, баннер новых вкладок,
   тулбар выделения, быстрые кнопки выделения, список, drag&drop, контекстное меню, рамка
   выделения, клавиатура), `RowActions.vue`, `MoveActions.vue`, `TabContextMenu.vue`,
@@ -538,14 +546,20 @@ interface BrowserAdapter {
   (`id === "${entityType}:${entityId}"`). Лимиты: размер файла ≤ 50 МБ
   (`MAX_IMPORT_FILE_BYTES`, проверяется в UI до чтения файла) и не более 200 000 сущностей
   (`MAX_IMPORT_ENTITIES`, включая вложенные снимки корзины); превышение → `IMPORT_INVALID`.
+- Сериализация экспорта: чистая `formatExportJson(file, pretty)` в `src/core/export-format.ts`
+  по локальной настройке `LocalSettings.prettyExport` (по умолчанию `true`) — читаемый JSON с
+  отступами 2 пробела и переносами строк (`JSON.stringify(file, null, 2)`) или компактный JSON
+  без отступов (`JSON.stringify(file)`). Обе формы парсятся в один объект и не меняют конверт,
+  `schemaVersion: 2` и `data`; `prettyExport` в экспорт не попадает.
 - Транспортное сжатие экспорта (`LocalSettings.compressExport`, по умолчанию `false`): UI
-  сериализует `ExportFileV2` компактно, кодирует в UTF-8 и сжимает через
+  берёт отформатированный `formatExportJson` текст, кодирует в UTF-8 и сжимает через
   `CompressionStream('gzip')` (`src/ui/export-bytes.ts`), сохраняя `.json.gz` с MIME
-  `application/gzip`; при ошибке сжатия — тост и fallback на обычный `.json`. Импорт читает
-  `file.arrayBuffer()` и определяет gzip только по сигнатуре `0x1f 0x8b` (не по расширению),
-  распаковывает через `DecompressionStream('gzip')` с лимитом `MAX_IMPORT_FILE_BYTES`;
-  повреждённый gzip или превышение распакованного лимита отклоняются до записи в БД. Конверт,
-  `schemaVersion: 2` и содержимое `data` не меняются; `compressExport` в экспорт не попадает.
+  `application/gzip`; при ошибке сжатия — тост и fallback на обычный `.json` с тем же
+  отформатированным текстом. Импорт читает `file.arrayBuffer()` и определяет gzip только по
+  сигнатуре `0x1f 0x8b` (не по расширению), распаковывает через `DecompressionStream('gzip')` с
+  лимитом `MAX_IMPORT_FILE_BYTES`; повреждённый gzip или превышение распакованного лимита
+  отклоняются до записи в БД. Конверт, `schemaVersion: 2` и содержимое `data` не меняются;
+  `compressExport` и `prettyExport` в экспорт не попадают.
 - `TabRecord.url` со схемой `javascript:` или `data:` (без учёта регистра/пробелов) при импорте
   отбрасывается (в `tabs` и `trash[].tabs`), `faviconUrl` с `data:` молча заменяется на `null`.
   Неизвестные поля игнорируются, битые сущности пропускаются с подсчётом в `skipped` (файл
@@ -557,7 +571,8 @@ interface BrowserAdapter {
   только из Service Worker.
 - Никаких `eval`, `new Function`, удалённых скриптов, внешних шрифтов и CDN.
 - Экспорт не включает runtime-привязки, `activeSessionId`, настройки устройства (включая
-  `includeTrashInExport` и `compressExport`); файл записывается компактно (без отступов), а
+  `includeTrashInExport`, `compressExport` и `prettyExport`); файл записывается в читаемом
+  (`prettyExport = true`, отступы 2 пробела) или компактном (`prettyExport = false`) виде, а
   gzip-сжатие является только транспортом и не меняет формат.
 
 ## 2.13. Производительность

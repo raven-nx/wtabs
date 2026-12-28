@@ -8,13 +8,14 @@ WTabs — браузерное расширение (WXT + Vue 3 + TypeScript + 
 ## Порядок чтения перед задачей
 
 1. Этот файл.
-2. `docs/02-architecture.md` (правила слоёв, алгоритмы Pull/Apply, RPC).
-3. `docs/03-data-model.md` (сущности, инварианты, IDB, экспорт).
-4. `docs/04-functional-spec.md` — требования с ID из задачи.
-5. `docs/05-ui-spec.md` — если задача про интерфейс.
-6. `docs/06-roadmap.md` — текущая задача и её критерии приёмки (только незакрытые/частичные
+2. `docs/00-project-map.md` — краткая карта проекта (где что лежит и куда идти с задачей).
+3. `docs/02-architecture.md` (правила слоёв, алгоритмы Pull/Apply, RPC).
+4. `docs/03-data-model.md` (сущности, инварианты, IDB, экспорт).
+5. `docs/04-functional-spec.md` — требования с ID из задачи.
+6. `docs/05-ui-spec.md` — если задача про интерфейс.
+7. `docs/06-roadmap.md` — текущая задача и её критерии приёмки (только незакрытые/частичные
    задачи; история — в `CHANGELOG.md`).
-7. `docs/07-ai-development-guide.md` — как отчитываться и проверять.
+8. `docs/07-ai-development-guide.md` — как отчитываться и проверять.
 
 `docs/archive/` — только история: архивные документы при работе **не читают и не обновляют**.
 
@@ -32,6 +33,8 @@ WTabs — браузерное расширение (WXT + Vue 3 + TypeScript + 
       по явному указанию.
 - [ ] Обновить затронутые разделы `docs/02-architecture.md`, `docs/03-data-model.md`,
       `docs/04-functional-spec.md`, `docs/05-ui-spec.md`.
+- [ ] При структурных изменениях (модуль, RPC-метод, хранилище/схема, команда, зависимость)
+      обновить `docs/00-project-map.md`.
 - [ ] Если задача велась по отдельному плану в `docs/` — перенести его в `docs/archive/`
       (`git mv` + баннер «АРХИВ, выполнено» вверху со ссылкой на `CHANGELOG.md`), а не
       оставлять среди активных документов. Порядок — в `docs/archive/README.md`.
@@ -91,15 +94,8 @@ npm test                # vitest run
 
 ## Где что лежит
 
-- `src/core/types.ts` — модель данных; `src/core/fields.ts` — системные поля и значения;
-  `src/core/order.ts` — порядок; `src/core/reconcile.ts` — сопоставление и diff;
-  `src/core/plan.ts` — плоский порядок и неоткрывающиеся URL; `src/core/selection.ts` — выделение.
-- `src/storage/db.ts` — схема IndexedDB; `src/storage/repositories.ts` — CRUD и настройки.
-- `src/browser/adapter.ts` — доступ к вкладкам/группам/окнам.
-- `src/service/rpc.ts` — типы протокола; `src/service/service.ts` — бизнес-логика.
-- `entrypoints/background.ts` — порт, события вкладок, запуск сервиса.
-- `entrypoints/app/` — страница приложения; `entrypoints/popup/` — попап.
-- `src/ui/` — RPC-клиент, стор, тема, тексты, компоненты.
+- Структура `src/`, `entrypoints/`, `tests/` и ответственности модулей —
+  в [docs/00-project-map.md](docs/00-project-map.md).
 - `tests/` — юнит-тесты и интеграционные тесты сервиса (Vitest, `fake-indexeddb`).
 - `docs/` — активная спецификация (`01`–`07`); при изменении поведения обновить
   соответствующий документ, статус в `docs/06-roadmap.md` и запись в `CHANGELOG.md`.

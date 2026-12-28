@@ -1090,6 +1090,7 @@ export class WTabsService {
     if (typeof p.confirmApply === 'boolean') patch.confirmApply = p.confirmApply;
     if (typeof p.includeTrashInExport === 'boolean') patch.includeTrashInExport = p.includeTrashInExport;
     if (typeof p.compressExport === 'boolean') patch.compressExport = p.compressExport;
+    if (typeof p.prettyExport === 'boolean') patch.prettyExport = p.prettyExport;
     return repo.saveSettings(patch);
   }
 

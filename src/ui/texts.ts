@@ -58,6 +58,13 @@ export const DISPLAY_LABELS: Record<LocalSettings['sessionDisplay'], string> = {
   tabs: 'Вкладки',
 };
 
+export const EXPORT_FORMAT_LABELS = {
+  pretty: 'Читаемый',
+  compact: 'Компактный',
+} as const;
+
+export type ExportFormat = keyof typeof EXPORT_FORMAT_LABELS;
+
 export const t = {
   brand: 'WTabs',
 
@@ -181,6 +188,9 @@ export const t = {
   trashClear: 'Очистить корзину',
   trashRestore: 'Восстановить',
   trashOrigin: 'Сессия:',
+  trashCollapseBatch: 'Свернуть пакет',
+  trashExpandBatch: 'Развернуть пакет',
+  trashShowLess: 'Свернуть',
   trashClosedAtApply: 'Закрыты при применении',
   trashWillBeDeleted: 'Пакеты корзины будут удалены безвозвратно. Восстановить их будет нельзя.',
   trashLoadError: 'Не удалось загрузить корзину',
@@ -202,6 +212,8 @@ export const t = {
   includeTrashInExportLabel: 'Включать корзину в резервную копию',
   compressExportLabel: 'Сжимать файл (gzip)',
   compressExportUnsupported: 'Сжатие gzip недоступно в этом браузере — экспорт будет обычным JSON.',
+  exportFormatLabel: 'Формат JSON',
+  exportFormatHint: 'Читаемый — с отступами и переносами строк; компактный — без лишних пробелов, файл меньше.',
   exportHint: 'Сохраняет все сессии, записи, группы, поля и (если включено) корзину в один файл.',
   exportGzipFailed: 'Не удалось сжать файл — сохранён обычный JSON.',
   importLabel: 'Импортировать из JSON',
@@ -301,6 +313,10 @@ export function formatDateTime(ts: number): string {
 
 export function pinnedSectionLabel(n: number): string {
   return `${t.pinnedSection} (${n})`;
+}
+
+export function trashShowMoreLabel(n: number): string {
+  return `Показать ещё ${n}`;
 }
 
 export function newLiveLabel(n: number): string {

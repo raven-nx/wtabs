@@ -56,6 +56,28 @@ export interface RpcEvent {
 
 export type RpcMessage = RpcRequest | RpcResponse | RpcEvent;
 
+/**
+ * RPC-методы только для чтения. После их успешного выполнения фон не рассылает
+ * `state-changed`: иначе UI перезапускает загрузку снимка по кругу (например,
+ * `getTrash` при открытой корзине вызывает новый `getTrash`).
+ * Список должен совпадать с read-only ветками `WTabsService.dispatch`.
+ */
+export const READ_ONLY_RPC_METHODS = ['getSnapshot', 'getTrash', 'exportData'] as const;
+
+export type ReadOnlyRpcMethod = (typeof READ_ONLY_RPC_METHODS)[number];
+
+const READ_ONLY_RPC_SET: ReadonlySet<string> = new Set(READ_ONLY_RPC_METHODS);
+
+/** Является ли RPC-метод только читающим (без broadcast `state-changed`). */
+export function isReadOnlyRpcMethod(method: string): method is ReadOnlyRpcMethod {
+  return READ_ONLY_RPC_SET.has(method);
+}
+
+/** Нужно ли рассылать `state-changed` после успешного выполнения RPC-метода. */
+export function shouldBroadcastStateChanged(method: string): boolean {
+  return !isReadOnlyRpcMethod(method);
+}
+
 export function isRpcResponse(value: unknown): value is RpcResponse {
   if (!value || typeof value !== 'object') return false;
   const v = value as { kind?: unknown; id?: unknown };

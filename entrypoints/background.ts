@@ -1,7 +1,7 @@
 import { defineBackground } from 'wxt/utils/define-background';
 import { browser, type Browser } from 'wxt/browser';
 import { adapter } from '../src/browser/adapter';
-import { RPC_PORT_NAME, ServiceError } from '../src/service/rpc';
+import { RPC_PORT_NAME, ServiceError, shouldBroadcastStateChanged } from '../src/service/rpc';
 import type { RpcEvent, RpcEventName, RpcRequest, RpcResponse } from '../src/service/rpc';
 import { WTabsService } from '../src/service/service';
 
@@ -44,7 +44,7 @@ export default defineBackground(() => {
         try {
           const result = await getService().handle(method, msg.params);
           post(port, { kind: 'res', id: requestId, ok: true, result } satisfies RpcResponse);
-          if (method !== 'getSnapshot' && method !== 'exportData') broadcast('state-changed');
+          if (shouldBroadcastStateChanged(method)) broadcast('state-changed');
         } catch (error) {
           const code = error instanceof ServiceError ? error.code : 'INTERNAL';
           post(port, {

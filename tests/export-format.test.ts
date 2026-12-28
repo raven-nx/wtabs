@@ -5,6 +5,7 @@ import {
   countExportData,
   EXPORT_FORMAT,
   EXPORT_SCHEMA_VERSION,
+  formatExportJson,
   migrateExport_1_to_2,
   migrateExportToCurrent,
 } from '../src/core/export-format';
@@ -212,5 +213,34 @@ describe('export-format: v2, includeTrash и валидация meta', () => {
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.code).toBe('IMPORT_INVALID');
     }
+  });
+});
+
+describe('export-format: formatExportJson (читаемый и компактный)', () => {
+  it('pretty добавляет отступы и переносы строк, compact — без них', () => {
+    const file = expectV2Migration(makeV2());
+    const pretty = formatExportJson(file, true);
+    const compact = formatExportJson(file, false);
+
+    expect(pretty).toBe(JSON.stringify(file, null, 2));
+    expect(pretty).toContain('\n  "format": "wtabs-backup"');
+    expect(pretty).toContain('\n  "data": {');
+    expect(pretty.split('\n').length).toBeGreaterThan(10);
+
+    expect(compact).toBe(JSON.stringify(file));
+    expect(compact).not.toContain('\n');
+    expect(compact.length).toBeLessThan(pretty.length);
+  });
+
+  it('оба формата парсятся в один и тот же объект и не меняют схему v2', () => {
+    const file = expectV2Migration(makeV2());
+    const fromPretty: unknown = JSON.parse(formatExportJson(file, true));
+    const fromCompact: unknown = JSON.parse(formatExportJson(file, false));
+
+    expect(fromPretty).toEqual(file);
+    expect(fromCompact).toEqual(file);
+    expect(fromPretty).toEqual(fromCompact);
+    expect((fromPretty as ExportFileV2).schemaVersion).toBe(2);
+    expect(Object.keys(fromPretty as Record<string, unknown>)).toEqual(Object.keys(file));
   });
 });

@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS: LocalSettings = {
   confirmApply: true,
   includeTrashInExport: true,
   compressExport: false,
+  prettyExport: true,
 };
 
 export const APP_VERSION = '0.2.3';

@@ -164,6 +164,8 @@ export interface LocalSettings {
   includeTrashInExport: boolean;
   /** Сжимать файл резервной копии gzip (локальная настройка, не экспортируется). */
   compressExport: boolean;
+  /** Форматировать JSON резервной копии с отступами (локальная настройка, не экспортируется). */
+  prettyExport: boolean;
 }
 
 export type SessionSwitchMode = LocalSettings['sessionSwitchMode'];

@@ -332,6 +332,8 @@ interface LocalSettings {
   includeTrashInExport: boolean;
   /** Сжимать файл резервной копии gzip (локально, не экспортируется). */
   compressExport: boolean;
+  /** Форматировать JSON резервной копии с отступами (локально, не экспортируется). */
+  prettyExport: boolean;
 }
 const DEFAULT_SETTINGS: LocalSettings = {
   theme: 'system',
@@ -342,11 +344,18 @@ const DEFAULT_SETTINGS: LocalSettings = {
   confirmApply: true,
   includeTrashInExport: true,
   compressExport: false,
+  prettyExport: true,
 };
 ```
 
 `compressExport` — локальная настройка транспорта (по умолчанию `false`): в файл резервной
 копии не попадает и на `schemaVersion` и структуру формата не влияет.
+
+`prettyExport` — локальная настройка сериализации JSON (по умолчанию `true`): читаемый JSON с
+отступами 2 пробела и переносами строк; при `false` — компактный JSON без отступов. В файл
+резервной копии не попадает, на `schemaVersion` и структуру формата не влияет; значение
+санитизируется как boolean (неверный тип → значение по умолчанию), `updateSettings` принимает
+только boolean.
 
 ### `chrome.storage.session` (ключ `runtime`)
 
@@ -409,10 +418,14 @@ UI сам строит `view` из `activeView`; локальные времен
 
 Текущая версия формата — **v2** (`EXPORT_FORMAT = 'wtabs-backup'`,
 `EXPORT_SCHEMA_VERSION = 2` в `src/core/export-format.ts`; `ExportFile` — алиас
-`ExportFileV2`). Файл записывается компактно: `JSON.stringify(file)` без отступов.
-Опционально тот же компактный JSON может быть сжат gzip как транспорт (`.json.gz`): это не
-новый формат и не новая версия схемы — `schemaVersion` остаётся `2`, конверт и `data` не
-меняются.
+`ExportFileV2`). Сериализация файла — чистая функция `formatExportJson(file, pretty)` в
+`src/core/export-format.ts`: при `pretty = true` — читаемый JSON с отступами 2 пробела и
+переносами строк (`JSON.stringify(file, null, 2)`), при `pretty = false` — компактный JSON без
+отступов (`JSON.stringify(file)`). Обе формы парсятся в один и тот же объект и не меняют
+конверт, `schemaVersion: 2`, `meta` и `data`; выбор задаётся локальной настройкой
+`LocalSettings.prettyExport` (по умолчанию `true`). Опционально тот же JSON (читаемый или
+компактный) может быть сжат gzip как транспорт (`.json.gz`): это не новый формат и не новая
+версия схемы — `schemaVersion` остаётся `2`, конверт и `data` не меняются.
 
 ```json
 {
@@ -443,8 +456,8 @@ UI сам строит `view` из `activeView`; локальные времен
 ```
 
 - `data` — те же синхронизируемые коллекции (`sessions`, `groups`, `tabs`, `fields`, `trash`,
-  `tombstones`); `activeSessionId`, настройки устройства (включая `includeTrashInExport`) и
-  runtime в файл не попадают.
+  `tombstones`); `activeSessionId`, настройки устройства (включая `includeTrashInExport`,
+  `compressExport`, `prettyExport`) и runtime в файл не попадают.
 - `meta.includeTrash` — признак того, запрошена ли корзина при экспорте. При
   `includeTrash = false` сервис возвращает `data.trash = []` и `meta.includeTrash = false`;
   `tombstones` включаются всегда.
@@ -457,7 +470,9 @@ UI сам строит `view` из `activeView`; локальные времен
   `id`), `fields`/`trash`/`tombstones` — в исходном порядке чтения.
 - Имя файла: `wtabs-backup-YYYY-MM-DD_HHMM.json` (при `compressExport = true` —
   `wtabs-backup-YYYY-MM-DD_HHMM.json.gz`, MIME `application/gzip`; время — чтобы копии за один
-  день не перезаписывали друг друга); UI скачивает через Blob + `<a download>`.
+  день не перезаписывали друг друга); UI скачивает через Blob + `<a download>`. Внутри
+  `.json.gz` — UTF-8 JSON в выбранном формате (`prettyExport`); при ошибке сжатия
+  сохраняется `.json` с тем же отформатированным JSON.
 - Миграция **v1 → v2** (`migrateExport_1_to_2`, чистая функция): `data` не меняется,
   `exportedAt`/`appVersion` сохраняются, добавляется
   `meta = { includeTrash: data.trash.length > 0, counts по data }`.

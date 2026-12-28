@@ -40,6 +40,15 @@ export interface ExportFileV2 {
 /** Совместимый алиас: текущий формат экспорта — v2. */
 export type ExportFile = ExportFileV2;
 
+/**
+ * Сериализует файл резервной копии в JSON.
+ * `pretty = true` — с отступами в 2 пробела и переносами строк (читаемый вид);
+ * `pretty = false` — компактно, без лишних пробелов. Схема и состав файла не меняются.
+ */
+export function formatExportJson(file: ExportFile, pretty: boolean): string {
+  return pretty ? JSON.stringify(file, null, 2) : JSON.stringify(file);
+}
+
 export interface ExportMigrationError {
   error: ImportErrorCode;
   message: string;

@@ -14,6 +14,6 @@ export const DEFAULT_SETTINGS: LocalSettings = {
   prettyExport: true,
 };
 
-export const APP_VERSION = '0.2.3';
+export const APP_VERSION = '0.2.4';
 
 export const SESSION_SWITCH_MODES = ['ask', 'save-and-switch', 'switch-without-saving'] as const;

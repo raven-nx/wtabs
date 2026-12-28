@@ -432,7 +432,7 @@ UI сам строит `view` из `activeView`; локальные времен
   "format": "wtabs-backup",
   "schemaVersion": 2,
   "exportedAt": 1790000000000,
-  "appVersion": "0.2.3",
+  "appVersion": "0.2.4",
   "meta": {
     "includeTrash": true,
     "counts": {

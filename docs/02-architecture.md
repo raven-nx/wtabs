@@ -653,32 +653,10 @@ Pull, поэтому частые вставки между соседями н�
 | 7 | UI-кит = CSS-токены | Сменная библиотека компонентов | Легко и предсказуемо; не раздувает бандл |
 | 8 | Одно управляемое окно в MVP | Все окна | Простая и безопасная модель; расширяемо позже |
 
-## 2.16. Структура репозитория (целевая)
+## 2.16. Структура репозитория
 
-```
-WTabs/
-  entrypoints/
-    background.ts            # defineBackground: RPC-порт, события вкладок, singleton сервиса
-    app/                     # полноэкранное приложение (/app.html)
-    popup/                   # мини-попап (/popup.html)
-  src/
-    core/                    # чистый TS: types, ids, order, fields, plan, reconcile, selection, pull, move, import
-    storage/                 # db.ts (схема IDB), repositories.ts
-    browser/adapter.ts       # BrowserAdapter + ChromiumAdapter
-    service/                 # rpc.ts (типы протокола), service.ts (WTabsService)
-    shared/                  # defaults.ts (настройки, имена по умолчанию)
-    ui/                      # rpc-client.ts, store.ts, derive.ts, navigation.ts, theme.css,
-                             # components/, texts.ts
-  tests/                     # vitest: order, reconcile, plan, selection, pull (+ helpers)
-  docs/                      # эта документация
-  public/icon/               # иконки расширения 16/32/48/128
-  AGENTS.md
-  wxt.config.ts
-  package.json
-```
-
-В прототипе часть UI-компонентов может лежать внутри `App.vue`; при развитии по roadmap они
-выносятся в `src/ui/components/` без смены архитектуры.
+Актуальная структура папок и модулей — в [docs/00-project-map.md](00-project-map.md).
+Архитектурные правила и границы слоёв — в §2.1–2.2 настоящего документа.
 
 ## 2.17. M5: просматриваемая сессия, поиск, перенос и автосохранение (план)
 
@@ -768,3 +746,4 @@ IndexedDB не меняется, миграция не требуется; но�
   трогаются, а `pendingAutoSavePrompt` пишется в `storage.session` и показывается при следующем
   открытии приложения/попапа.
 - Таймер (`chrome.alarms`) отложен; разрешение `alarms` не добавляется.
+

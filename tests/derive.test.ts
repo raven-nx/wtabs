@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createDefaultView } from '../src/core/fields';
 import { searchTabsAcrossSessions } from '../src/core/search';
-import { buildPopupModel, buildSearchPopupModel, buildPaneModel } from '../src/ui/derive';
+import { buildPopupModel, buildSearchPopupModel, buildPaneModel, defaultCollapsedGroupIds } from '../src/ui/derive';
 import { makeGroup, makeSession, makeTab } from './helpers';
 
 function fixture() {
@@ -140,6 +140,15 @@ describe('buildPopupModel (M5-03)', () => {
     const open = buildPopupModel(tabs, groups, { openInBrowser: new Set(['https://github.com/x']) });
     const t1 = open.blocks.find((block) => block.key === 'tab:t1');
     expect(t1?.rows[0]?.openInBrowser).toBe(true);
+  });
+});
+
+describe('defaultCollapsedGroupIds (попап: группы свёрнуты по умолчанию)', () => {
+  it('сворачивает все группы, кроме явно развёрнутых', () => {
+    const groups = [makeGroup({ id: 'g1', name: 'Работа' }), makeGroup({ id: 'g2', name: 'Личное' })];
+    expect([...defaultCollapsedGroupIds(groups)]).toEqual(['g1', 'g2']);
+    expect([...defaultCollapsedGroupIds(groups, new Set(['g2']))]).toEqual(['g1']);
+    expect([...defaultCollapsedGroupIds([])]).toEqual([]);
   });
 });
 

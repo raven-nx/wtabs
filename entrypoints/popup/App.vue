@@ -2,7 +2,14 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import type { SearchResult } from '../../src/core/search';
 import type { PopupModel, PopupRow } from '../../src/ui/derive';
-import { buildPopupModel, buildSearchPopupModel, faviconHue, faviconLetter, prettyUrl } from '../../src/ui/derive';
+import {
+  buildPopupModel,
+  buildSearchPopupModel,
+  defaultCollapsedGroupIds,
+  faviconHue,
+  faviconLetter,
+  prettyUrl,
+} from '../../src/ui/derive';
 import { rpc } from '../../src/ui/rpc-client';
 import { openAppPage } from '../../src/ui/navigation';
 import { errorText, state, toast, viewedGroups, viewedTabs } from '../../src/ui/store';
@@ -17,7 +24,8 @@ const query = ref('');
 const results = ref<SearchResult[]>([]);
 const searchStatus = ref<'idle' | 'loading' | 'error'>('idle');
 const searchError = ref('');
-const collapsedGroups = ref(new Set<string>());
+// Группы по умолчанию свёрнуты: храним только явно развёрнутые группы.
+const expandedGroups = ref(new Set<string>());
 const selectedIndex = ref(0);
 const listRef = ref<HTMLElement | null>(null);
 let searchSeq = 0;
@@ -64,7 +72,7 @@ const liveUrls = computed(() => {
 const popupModel = computed<PopupModel>(() => {
   if (hasQuery.value) return buildSearchPopupModel(results.value, liveUrls.value);
   return buildPopupModel(viewedTabs.value, viewedGroups.value, {
-    collapsedGroupIds: collapsedGroups.value,
+    collapsedGroupIds: defaultCollapsedGroupIds(viewedGroups.value, expandedGroups.value),
     openInBrowser: liveUrls.value,
     pinnedLabel: t.popupPinned,
   });
@@ -112,7 +120,7 @@ watch(results, () => {
 });
 
 watch(viewedId, () => {
-  collapsedGroups.value = new Set();
+  expandedGroups.value = new Set();
   selectedIndex.value = 0;
 });
 
@@ -165,10 +173,10 @@ function retrySearch(): void {
 
 function toggleGroup(key: string): void {
   const groupId = key.startsWith('group:') ? key.slice('group:'.length) : key;
-  const next = new Set(collapsedGroups.value);
+  const next = new Set(expandedGroups.value);
   if (next.has(groupId)) next.delete(groupId);
   else next.add(groupId);
-  collapsedGroups.value = next;
+  expandedGroups.value = next;
 }
 
 async function scrollActiveIntoView(): Promise<void> {
@@ -198,8 +206,8 @@ function onKeydown(event: KeyboardEvent): void {
   const target = event.target as HTMLElement | null;
   // В селекторе сессии стрелки и Enter работают нативно, Esc — как обычно.
   if (target instanceof HTMLSelectElement && event.key !== 'Escape') return;
-  // Enter на строке срабатывает нативным кликом по кнопке.
-  if (event.key === 'Enter' && target instanceof HTMLButtonElement && target.classList.contains('pop-item')) {
+  // Enter на любой кнопке (строка вкладки, заголовок группы и т. п.) — нативный клик.
+  if (event.key === 'Enter' && target instanceof HTMLButtonElement) {
     return;
   }
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -265,9 +273,9 @@ function onSessionSelect(event: Event): void {
     return;
   }
   // Выбор в попапе меняет только просматриваемую сессию, активная остаётся прежней.
-  // При смене сессии поиск сбрасывается, а группы развёрнуты по умолчанию.
+  // При смене сессии поиск сбрасывается, а группы свёрнуты по умолчанию.
   query.value = '';
-  collapsedGroups.value = new Set();
+  expandedGroups.value = new Set();
   selectedIndex.value = 0;
   void store.viewSession(targetId);
 }
@@ -663,6 +671,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: var(--wt-sp-4);
+  flex: none;
   width: 100%;
   min-height: var(--wt-row-h);
   padding: var(--wt-sp-2) var(--wt-sp-4);
@@ -769,14 +778,23 @@ onMounted(() => {
 
 .pop-item-meta {
   display: flex;
-  flex-wrap: wrap;
-  gap: 2px var(--wt-sp-2);
+  flex-wrap: nowrap;
+  gap: 0 var(--wt-sp-2);
+  min-width: 0;
   font-size: var(--wt-font-size-xs);
   line-height: 1.3;
   color: var(--wt-muted);
 }
 
+.pop-item-meta > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .pop-open {
+  flex: none;
   color: var(--wt-read);
   font-weight: 500;
   white-space: nowrap;
@@ -787,6 +805,7 @@ onMounted(() => {
   top: 0;
   z-index: 1;
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--wt-sp-3);
   padding: var(--wt-sp-2) var(--wt-sp-4);
@@ -812,6 +831,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: var(--wt-sp-3);
+  flex: none;
   width: 100%;
   min-height: var(--wt-row-h);
   padding: var(--wt-sp-2) var(--wt-sp-4);

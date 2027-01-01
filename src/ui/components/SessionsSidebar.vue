@@ -240,73 +240,75 @@ async function commitEdit(session: SessionSummary): Promise<void> {
         @keydown.enter.prevent="onSessionClick(session)"
         @keydown.space.prevent="onSessionClick(session)"
       >
-        <template v-if="collapsed">
-          <span class="session-initial">{{ initial(session.name) }}</span>
-          <span v-if="session.id === activeId && diffCount > 0" class="session-dot" aria-hidden="true"></span>
-        </template>
-        <template v-else-if="editingId === session.id">
-          <input
-            v-model="editName"
-            class="wt-input side-input"
-            type="text"
-            maxlength="80"
-            :aria-label="t.rename"
-            @click.stop
-            @keydown.enter.prevent="commitEdit(session)"
-            @keydown.esc.stop.prevent="cancelEdit"
-            @blur="commitEdit(session)"
-          />
-        </template>
-        <template v-else>
-          <button
-            type="button"
-            class="wt-icon-btn session-chevron"
-            :aria-expanded="isExpanded(session.id)"
-            :aria-label="isExpanded(session.id) ? t.collapseSession : t.expandSession"
-            :title="isExpanded(session.id) ? t.collapseSession : t.expandSession"
-            :disabled="state.busy !== null"
-            @click.stop="toggleExpanded(session)"
-          >
-            <span :class="{ 'is-open': isExpanded(session.id) }">{{ isExpanded(session.id) ? '▾' : '▸' }}</span>
-          </button>
-          <span class="session-name">{{ session.name }}</span>
-          <span
-            v-if="session.id === activeId"
-            class="session-badge session-badge-active"
-            :title="t.activeSessionMark"
-          >{{ t.activeBadge }}</span>
-          <span
-            v-if="session.id === viewedId && session.id !== activeId"
-            class="session-badge session-badge-viewed"
-            :title="t.viewedSessionMark"
-          >{{ t.viewedBadge }}</span>
-          <span
-            v-if="session.id === activeId && diffCount > 0"
-            class="session-dot"
-            :title="`${t.diffTooltipPrefix}: ${diffCount}`"
-          ></span>
-          <span class="session-count wt-muted">{{ session.tabCount }}</span>
-          <button
-            v-if="session.id !== activeId"
-            type="button"
-            class="wt-icon-btn session-make-active"
-            :title="t.makeActiveHint"
-            :aria-label="t.makeActive"
-            :disabled="state.busy !== null"
-            @click.stop="makeActive(session)"
-          >
-            ⇥
-          </button>
-          <button
-            type="button"
-            class="wt-icon-btn session-edit"
-            :title="t.rename"
-            :aria-label="t.rename"
-            @click.stop="beginEdit(session)"
-          >
-            ✎
-          </button>
-        </template>
+        <div class="session-head">
+          <template v-if="collapsed">
+            <span class="session-initial">{{ initial(session.name) }}</span>
+            <span v-if="session.id === activeId && diffCount > 0" class="session-dot" aria-hidden="true"></span>
+          </template>
+          <template v-else-if="editingId === session.id">
+            <input
+              v-model="editName"
+              class="wt-input side-input"
+              type="text"
+              maxlength="80"
+              :aria-label="t.rename"
+              @click.stop
+              @keydown.enter.prevent="commitEdit(session)"
+              @keydown.esc.stop.prevent="cancelEdit"
+              @blur="commitEdit(session)"
+            />
+          </template>
+          <template v-else>
+            <button
+              type="button"
+              class="wt-icon-btn session-chevron"
+              :aria-expanded="isExpanded(session.id)"
+              :aria-label="isExpanded(session.id) ? t.collapseSession : t.expandSession"
+              :title="isExpanded(session.id) ? t.collapseSession : t.expandSession"
+              :disabled="state.busy !== null"
+              @click.stop="toggleExpanded(session)"
+            >
+              <span :class="{ 'is-open': isExpanded(session.id) }">{{ isExpanded(session.id) ? '▾' : '▸' }}</span>
+            </button>
+            <span class="session-name">{{ session.name }}</span>
+            <span
+              v-if="session.id === activeId"
+              class="session-badge session-badge-active"
+              :title="t.activeSessionMark"
+            >{{ t.activeBadge }}</span>
+            <span
+              v-if="session.id === viewedId && session.id !== activeId"
+              class="session-badge session-badge-viewed"
+              :title="t.viewedSessionMark"
+            >{{ t.viewedBadge }}</span>
+            <span
+              v-if="session.id === activeId && diffCount > 0"
+              class="session-dot"
+              :title="`${t.diffTooltipPrefix}: ${diffCount}`"
+            ></span>
+            <span class="session-count wt-muted">{{ session.tabCount }}</span>
+            <button
+              v-if="session.id !== activeId"
+              type="button"
+              class="wt-icon-btn session-make-active"
+              :title="t.makeActiveHint"
+              :aria-label="t.makeActive"
+              :disabled="state.busy !== null"
+              @click.stop="makeActive(session)"
+            >
+              ⇥
+            </button>
+            <button
+              type="button"
+              class="wt-icon-btn session-edit"
+              :title="t.rename"
+              :aria-label="t.rename"
+              @click.stop="beginEdit(session)"
+            >
+              ✎
+            </button>
+          </template>
+        </div>
 
         <ul
           v-if="!collapsed && editingId !== session.id && isExpanded(session.id) && !tabsDisplay"
@@ -314,10 +316,7 @@ async function commitEdit(session: SessionSummary): Promise<void> {
           role="group"
           :aria-label="t.sessionTree"
         >
-          <li v-if="treeDetails(session.id)" class="tree-loading">
-            <span class="wt-muted">{{ t.loading }}</span>
-          </li>
-          <li v-if="treeDetails(session.id) === null && loading.has(session.id)" class="tree-loading">
+          <li v-if="treeDetails(session.id) === null && isLoading(session.id)" class="tree-loading">
             <span class="wt-muted">{{ t.loading }}</span>
           </li>
           <template v-if="treeDetails(session.id)">
@@ -459,6 +458,7 @@ async function commitEdit(session: SessionSummary): Promise<void> {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: var(--wt-sp-3);
   display: flex;
   flex-direction: column;
@@ -480,14 +480,23 @@ async function commitEdit(session: SessionSummary): Promise<void> {
 .session {
   position: relative;
   display: flex;
-  align-items: center;
-  gap: var(--wt-sp-2);
-  min-height: calc(var(--wt-control-h) + 2px);
-  padding: 0 var(--wt-sp-2) 0 var(--wt-sp-4);
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
   border-left: 3px solid transparent;
   border-radius: var(--wt-radius);
   cursor: pointer;
   user-select: none;
+}
+
+.session-head {
+  display: flex;
+  align-items: center;
+  gap: var(--wt-sp-2);
+  min-width: 0;
+  min-height: calc(var(--wt-control-h) + 2px);
+  padding: 0 var(--wt-sp-2) 0 var(--wt-sp-4);
 }
 
 .session:hover {
@@ -589,12 +598,17 @@ async function commitEdit(session: SessionSummary): Promise<void> {
 }
 
 .sidebar.is-collapsed .session {
-  justify-content: center;
+  align-items: center;
   width: 100%;
-  padding: 0;
   border-left-width: 0;
   border-bottom: 2px solid transparent;
   border-radius: var(--wt-radius);
+}
+
+.sidebar.is-collapsed .session-head {
+  justify-content: center;
+  width: 100%;
+  padding: 0;
 }
 
 .sidebar.is-collapsed .session.is-active {
@@ -664,23 +678,37 @@ async function commitEdit(session: SessionSummary): Promise<void> {
 }
 
 .session.is-expanded {
-  position: sticky;
-  top: 0;
-  z-index: 2;
   background: var(--wt-surface);
 }
 
-.sidebar.is-tabs .session.is-expanded,
-.sidebar.is-collapsed .session.is-expanded {
+.session.is-expanded > .session-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: inherit;
+}
+
+.session.is-active.is-expanded {
+  background: var(--wt-accent-soft);
+}
+
+.session.is-viewed:not(.is-active).is-expanded {
+  background: var(--wt-surface-2);
+}
+
+.sidebar.is-tabs .session.is-expanded > .session-head,
+.sidebar.is-collapsed .session.is-expanded > .session-head {
   position: static;
 }
 
 .session-tree {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: 1px;
-  margin: 0 0 var(--wt-sp-2);
-  padding: 0 0 0 var(--wt-sp-6);
+  min-width: 0;
+  margin: 0 var(--wt-sp-2) var(--wt-sp-2) var(--wt-sp-5);
+  padding: 0 0 0 var(--wt-sp-4);
   list-style: none;
   border-left: 1px solid var(--wt-border);
 }

@@ -314,6 +314,21 @@ function popupRow(
 }
 
 /**
+ * Множество свёрнутых групп попапа: по умолчанию свёрнуты все группы, кроме явно
+ * развёрнутых пользователем.
+ */
+export function defaultCollapsedGroupIds(
+  groups: readonly TabGroup[],
+  expandedGroupIds?: ReadonlySet<string>,
+): Set<string> {
+  const ids = new Set<string>();
+  for (const group of groups) {
+    if (!expandedGroupIds?.has(group.id)) ids.add(group.id);
+  }
+  return ids;
+}
+
+/**
  * Модель попапа без запроса: закреплённые секция, затем верхний уровень — одиночные записи
  * и группы в порядке sortKey. Группы сворачиваются по `collapsedGroupIds` (в UI — по клику
  * на заголовок); пустые группы остаются заголовком. Порядок совпадает с плоским порядком

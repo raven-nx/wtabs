@@ -323,7 +323,7 @@ interface Tombstone {
 ```ts
 interface LocalSettings {
   theme: 'light' | 'dark' | 'system';
-  uiKit: 'flat' | 'contrast';
+  uiKit: 'flat' | 'contrast' | 'tree' | 'cards' | 'mixed' | 'unified';
   sessionSwitchMode: 'ask' | 'save-and-switch' | 'switch-without-saving';
   sessionDisplay: 'list' | 'tabs';
   paneLayout: 1 | 2;
@@ -362,6 +362,11 @@ const DEFAULT_SETTINGS: LocalSettings = {
 резервной копии не попадает, на `schemaVersion` и структуру формата не влияет; значение
 санитизируется как boolean (неверный тип → значение по умолчанию), `updateSettings` принимает
 только boolean.
+
+`uiKit` — локальная настройка оформления (в файл резервной копии не попадает): допустимые
+значения — `UI_KITS` (`flat` по умолчанию, `contrast`, `tree`, `cards`, `mixed`, `unified`);
+неизвестное значение при чтении сбрасывается в `flat`, `updateSettings` принимает только id из
+списка. Схема IndexedDB и формат экспорта не меняются.
 
 `autoSave` и `autoSaveMissingPolicy` (M5-07) — локальные настройки автосохранения активной
 сессии: в файл резервной копии не попадают, на `schemaVersion` и структуру формата не влияют,
@@ -476,7 +481,7 @@ Read-only RPC `getSessionDetails(sessionId)` возвращает состав �
   "format": "wtabs-backup",
   "schemaVersion": 2,
   "exportedAt": 1790000000000,
-  "appVersion": "0.2.4",
+  "appVersion": "0.3.0",
   "meta": {
     "includeTrash": true,
     "counts": {

@@ -142,6 +142,250 @@
   --wt-muted: #b3bcc6;
 }
 
+/* ---------- Варианты оформления дерева сессии и списка групп ----------
+   Киты tree (вариант 1, «Проводник»), cards (вариант 2, «Карточки групп»),
+   mixed (вариант 3, «Гибрид») и unified (вариант 4, «Единый проводник»)
+   работают на токенах flat в обеих темах и меняют только оформление групп
+   и заголовка раскрытой сессии; разметка и компоненты не меняются. */
+
+/* Плашка и фон только у заголовка раскрытой сессии (tree, cards, mixed, unified). */
+:is([data-kit='tree'], [data-kit='cards'], [data-kit='mixed'], [data-kit='unified'])
+  .sidebar:not(.is-collapsed):not(.is-tabs) .session.is-expanded {
+  background: transparent;
+  border-left-color: transparent;
+  box-shadow: none;
+}
+
+:is([data-kit='tree'], [data-kit='cards'], [data-kit='mixed'], [data-kit='unified'])
+  .sidebar:not(.is-collapsed):not(.is-tabs) .session.is-expanded > .session-head {
+  margin-left: -3px;
+  padding-left: calc(var(--wt-sp-4) + 3px);
+  border-radius: var(--wt-radius);
+  background: var(--wt-surface);
+  box-shadow: none;
+}
+
+:is([data-kit='tree'], [data-kit='cards'], [data-kit='mixed'], [data-kit='unified'])
+  .sidebar:not(.is-collapsed):not(.is-tabs) .session.is-active.is-expanded > .session-head {
+  background: var(--wt-accent-soft);
+  box-shadow: inset 3px 0 0 var(--wt-accent);
+}
+
+:is([data-kit='tree'], [data-kit='cards'], [data-kit='mixed'], [data-kit='unified'])
+  .sidebar:not(.is-collapsed):not(.is-tabs) .session.is-viewed:not(.is-active).is-expanded > .session-head {
+  background: var(--wt-surface-2);
+  box-shadow: inset 0 0 0 1px var(--wt-accent);
+}
+
+:is([data-kit='tree'], [data-kit='cards'], [data-kit='mixed'], [data-kit='unified'])
+  .sidebar:not(.is-collapsed):not(.is-tabs) .session.is-expanded:not(.is-active) > .session-head:hover {
+  background: var(--wt-hover);
+}
+
+/* Дерево «Проводник» (tree, mixed, unified): плоский список, группа — тонированная
+   полоса, вкладки группы вложены под направляющую линию. */
+:is([data-kit='tree'], [data-kit='mixed'], [data-kit='unified'])
+  .sidebar:not(.is-collapsed):not(.is-tabs) .session-tree {
+  margin: var(--wt-sp-1) 0 var(--wt-sp-3);
+  padding: 0;
+  border-left: 0;
+  gap: 1px;
+}
+
+:is([data-kit='tree'], [data-kit='mixed'], [data-kit='unified'])
+  .sidebar:not(.is-collapsed):not(.is-tabs) .session-tree .tree-link,
+:is([data-kit='tree'], [data-kit='mixed'], [data-kit='unified'])
+  .sidebar:not(.is-collapsed):not(.is-tabs) .session-tree .tree-group-head {
+  padding-right: var(--wt-sp-2);
+}
+
+:is([data-kit='tree'], [data-kit='mixed'], [data-kit='unified'])
+  .sidebar:not(.is-collapsed):not(.is-tabs) .session-tree .tree-link {
+  min-height: 24px;
+  align-items: center;
+  padding-left: var(--wt-sp-4);
+}
+
+:is([data-kit='tree'], [data-kit='mixed'], [data-kit='unified'])
+  .sidebar:not(.is-collapsed):not(.is-tabs) .session-tree .tree-group-head {
+  min-height: 22px;
+  margin-top: var(--wt-sp-1);
+  padding-left: var(--wt-sp-2);
+  padding-right: var(--wt-sp-2);
+  border-radius: var(--wt-radius-sm);
+  background: var(--wt-surface-2);
+}
+
+:is([data-kit='tree'], [data-kit='mixed'], [data-kit='unified'])
+  .sidebar:not(.is-collapsed):not(.is-tabs) .session-tree .tree-group-head:hover {
+  background: var(--wt-hover);
+}
+
+:is([data-kit='tree'], [data-kit='mixed'], [data-kit='unified'])
+  .sidebar:not(.is-collapsed):not(.is-tabs) .session-tree .tree-group .tree-link {
+  width: auto;
+  margin-left: 14px;
+  padding-left: var(--wt-sp-4);
+  border-left: 1px solid var(--wt-border);
+  border-radius: 0 var(--wt-radius-sm) var(--wt-radius-sm) 0;
+}
+
+/* Дерево «Карточки групп» (cards): на подложке только группы, обычные вкладки без фона. */
+[data-kit='cards'] .sidebar:not(.is-collapsed):not(.is-tabs) .session-tree {
+  margin: 1px 0 var(--wt-sp-2);
+  padding: 0;
+  border-left: 0;
+  gap: 1px;
+}
+
+[data-kit='cards'] .sidebar:not(.is-collapsed):not(.is-tabs) .session-tree .tree-link,
+[data-kit='cards'] .sidebar:not(.is-collapsed):not(.is-tabs) .session-tree .tree-group-head {
+  padding-right: var(--wt-sp-2);
+}
+
+[data-kit='cards'] .sidebar:not(.is-collapsed):not(.is-tabs) .session-tree .tree-link {
+  min-height: 22px;
+  align-items: center;
+  padding-left: var(--wt-sp-5);
+}
+
+[data-kit='cards'] .sidebar:not(.is-collapsed):not(.is-tabs) .session-tree .tree-group {
+  margin: 2px 0;
+  padding: 3px 2px;
+  border-radius: var(--wt-radius-lg);
+  background: var(--wt-surface-2);
+  gap: 1px;
+}
+
+[data-kit='cards'] .sidebar:not(.is-collapsed):not(.is-tabs) .session-tree .tree-group .tree-group-head {
+  padding-left: 0;
+  padding-right: var(--wt-sp-2);
+}
+
+[data-kit='cards'] .sidebar:not(.is-collapsed):not(.is-tabs) .session-tree .tree-group .tree-link {
+  padding-left: 24px;
+}
+
+[data-kit='cards'] .sidebar:not(.is-collapsed):not(.is-tabs) .session-tree .tree-group .tree-link:hover,
+[data-kit='cards'] .sidebar:not(.is-collapsed):not(.is-tabs) .session-tree .tree-group .tree-group-head:hover {
+  background: var(--wt-surface);
+}
+
+/* Основной список с группами-карточками (cards, mixed): обычные вкладки без фона
+   на --wt-surface, заголовок и вкладки группы — на подложке --wt-surface-2. */
+:is([data-kit='cards'], [data-kit='mixed']) .workspace .list {
+  background: var(--wt-surface);
+}
+
+:is([data-kit='cards'], [data-kit='mixed']) .workspace .pinned-gap {
+  background: var(--wt-surface);
+}
+
+:is([data-kit='cards'], [data-kit='mixed']) .workspace .group-block {
+  border-top: 0;
+  margin-top: var(--wt-sp-2);
+}
+
+:is([data-kit='cards'], [data-kit='mixed']) .workspace .group-head {
+  background: var(--wt-surface-2);
+  border-bottom-color: transparent;
+  border-radius: var(--wt-radius) var(--wt-radius) 0 0;
+}
+
+:is([data-kit='cards'], [data-kit='mixed']) .workspace .group-head:hover {
+  background: var(--wt-hover);
+}
+
+:is([data-kit='cards'], [data-kit='mixed']) .workspace .group-head.is-collapsed {
+  border-radius: var(--wt-radius);
+}
+
+:is([data-kit='cards'], [data-kit='mixed']) .workspace .group-block.drop-into .group-head {
+  background: var(--wt-accent-soft);
+  box-shadow: inset 2px 0 0 0 var(--wt-accent);
+}
+
+:is([data-kit='cards'], [data-kit='mixed']) .workspace .group-block.drop-invalid .group-head {
+  background: var(--wt-danger-soft);
+  box-shadow: inset 2px 0 0 0 var(--wt-danger);
+}
+
+:is([data-kit='cards'], [data-kit='mixed']) .workspace .row.in-group {
+  background: var(--wt-surface-2);
+}
+
+:is([data-kit='cards'], [data-kit='mixed']) .workspace .row.in-group:hover {
+  background: var(--wt-hover);
+}
+
+:is([data-kit='cards'], [data-kit='mixed']) .workspace .row.is-selected,
+:is([data-kit='cards'], [data-kit='mixed']) .workspace .row.in-group.is-selected {
+  background: var(--wt-accent-soft);
+}
+
+:is([data-kit='cards'], [data-kit='mixed']) .workspace .rows > .row.in-group:not(:has(+ .row.in-group)) {
+  border-radius: 0 0 var(--wt-radius) var(--wt-radius);
+}
+
+:is([data-kit='cards'], [data-kit='mixed']) .workspace .group-empty {
+  background: var(--wt-surface-2);
+  border-bottom-color: transparent;
+  border-radius: 0 0 var(--wt-radius) var(--wt-radius);
+}
+
+/* Основной список в стиле «Проводник» (unified): группа — тонированная полоса-заголовок,
+   вкладки группы без фона, с отступом и направляющей линией слева. */
+[data-kit='unified'] .workspace .list {
+  background: var(--wt-surface);
+}
+
+[data-kit='unified'] .workspace .pinned-gap {
+  background: var(--wt-surface);
+}
+
+[data-kit='unified'] .workspace .group-block {
+  border-top: 0;
+  margin-top: var(--wt-sp-2);
+}
+
+[data-kit='unified'] .workspace .group-head {
+  margin: 0 var(--wt-sp-2);
+  background: var(--wt-surface-2);
+  border-bottom-color: transparent;
+  border-radius: var(--wt-radius-sm);
+}
+
+[data-kit='unified'] .workspace .group-head:hover {
+  background: var(--wt-hover);
+}
+
+[data-kit='unified'] .workspace .group-block.drop-into .group-head {
+  background: var(--wt-accent-soft);
+  box-shadow: inset 2px 0 0 0 var(--wt-accent);
+}
+
+[data-kit='unified'] .workspace .group-block.drop-invalid .group-head {
+  background: var(--wt-danger-soft);
+  box-shadow: inset 2px 0 0 0 var(--wt-danger);
+}
+
+[data-kit='unified'] .workspace .row-compact.in-group,
+[data-kit='unified'] .workspace .row-expanded.in-group {
+  margin-left: 14px;
+  padding-left: var(--wt-sp-5);
+  border-left: 1px solid var(--wt-border);
+  border-radius: 0 var(--wt-radius-sm) var(--wt-radius-sm) 0;
+}
+
+[data-kit='unified'] .workspace .row.in-group.is-selected {
+  border-left-color: var(--wt-accent);
+}
+
+[data-kit='unified'] .workspace .group-empty {
+  background: transparent;
+  border-bottom-color: transparent;
+}
+
 /* ---------- База ---------- */
 
 * {

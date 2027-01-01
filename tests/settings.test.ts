@@ -5,6 +5,7 @@ vi.mock('wxt/browser', async () => await import('./fake-browser'));
 import type { ExportFileV2 } from '../src/core/export-format';
 import { EXPORT_SCHEMA_VERSION, formatExportJson } from '../src/core/export-format';
 import { MAX_IMPORT_FILE_BYTES } from '../src/core/import';
+import { UI_KITS } from '../src/core/types';
 import type { ImportReport, LocalSettings, Snapshot, TrashBatch } from '../src/core/types';
 import { WTabsService } from '../src/service/service';
 import * as repo from '../src/storage/repositories';
@@ -85,6 +86,43 @@ describe('настройки: prettyExport', () => {
     expect(ignored.prettyExport).toBe(false);
     expect(ignored.compressExport).toBe(false);
     expect(ignored.theme).toBe('system');
+  });
+});
+
+describe('настройки: UI-киты', () => {
+  beforeEach(() => {
+    resetBrowserStorage();
+  });
+
+  it('по умолчанию flat; saveSettings принимает все киты и отбрасывает неизвестные', async () => {
+    expect((await repo.getSettings()).uiKit).toBe('flat');
+
+    for (const kit of UI_KITS) {
+      await repo.saveSettings({ uiKit: kit });
+      expect((await repo.getSettings()).uiKit).toBe(kit);
+    }
+
+    await repo.saveSettings({ uiKit: 'unknown' as unknown as LocalSettings['uiKit'] });
+    expect((await repo.getSettings()).uiKit).toBe('flat');
+  });
+
+  it('сервис updateSettings сохраняет новые киты и игнорирует неизвестные значения', async () => {
+    const service = new WTabsService(new FakeAdapter());
+
+    for (const kit of ['tree', 'cards', 'mixed', 'unified'] as const) {
+      const updated = (await service.handle('updateSettings', {
+        patch: { uiKit: kit },
+      })) as LocalSettings;
+      expect(updated.uiKit).toBe(kit);
+
+      const snap = (await service.handle('getSnapshot')) as Snapshot;
+      expect(snap.settings.uiKit).toBe(kit);
+    }
+
+    const ignored = (await service.handle('updateSettings', {
+      patch: { uiKit: 'neon' },
+    })) as LocalSettings;
+    expect(ignored.uiKit).toBe('unified');
   });
 });
 

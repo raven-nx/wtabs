@@ -24,7 +24,7 @@ import {
   EXPORT_SCHEMA_VERSION,
 } from '../core/export-format';
 import type { ExportFileV2 } from '../core/export-format';
-import { isGroupColor } from '../core/types';
+import { isGroupColor, isUiKit } from '../core/types';
 import type {
   ApplyReport,
   CaptureReport,
@@ -1169,7 +1169,7 @@ export class WTabsService {
   private async updateSettings(p: Record<string, unknown>): Promise<LocalSettings> {
     const patch: Partial<LocalSettings> = {};
     if (p.theme === 'light' || p.theme === 'dark' || p.theme === 'system') patch.theme = p.theme;
-    if (p.uiKit === 'flat' || p.uiKit === 'contrast') patch.uiKit = p.uiKit;
+    if (isUiKit(p.uiKit)) patch.uiKit = p.uiKit;
     if (isSessionSwitchMode(p.sessionSwitchMode)) patch.sessionSwitchMode = p.sessionSwitchMode;
     if (p.sessionDisplay === 'list' || p.sessionDisplay === 'tabs') patch.sessionDisplay = p.sessionDisplay;
     if (p.paneLayout === 1 || p.paneLayout === 2) patch.paneLayout = p.paneLayout;

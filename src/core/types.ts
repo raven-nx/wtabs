@@ -161,9 +161,18 @@ export interface SessionDetails {
   view: ViewConfig | null;
 }
 
+/** UI-киты: базовые (flat, contrast) и варианты оформления дерева/списка групп. */
+export const UI_KITS = ['flat', 'contrast', 'tree', 'cards', 'mixed', 'unified'] as const;
+
+export type UiKit = (typeof UI_KITS)[number];
+
+export function isUiKit(value: unknown): value is UiKit {
+  return typeof value === 'string' && (UI_KITS as readonly string[]).includes(value);
+}
+
 export interface LocalSettings {
   theme: 'light' | 'dark' | 'system';
-  uiKit: 'flat' | 'contrast';
+  uiKit: UiKit;
   sessionSwitchMode: 'ask' | 'save-and-switch' | 'switch-without-saving';
   sessionDisplay: 'list' | 'tabs';
   paneLayout: 1 | 2;

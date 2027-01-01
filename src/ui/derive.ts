@@ -3,10 +3,12 @@
 
 import { SYSTEM_FIELDS, formatFieldValue } from '../core/fields';
 import { sortByKey } from '../core/order';
+import type { SearchResult } from '../core/search';
 import type {
   FieldDef,
   FieldType,
   SelectOption,
+  Session,
   Snapshot,
   TabGroup,
   TabRecord,
@@ -269,4 +271,142 @@ export function faviconHue(tab: Pick<TabRecord, 'url' | 'title'>): number {
   let hash = 0;
   for (let i = 0; i < source.length; i += 1) hash = (hash * 31 + source.charCodeAt(i)) | 0;
   return Math.abs(hash) % 6;
+}
+
+// ---------- Модель попапа (просмотр сессии и поиск по всем сессиям) ----------
+
+export interface PopupRow {
+  key: string;
+  tab: TabRecord;
+  group: TabGroup | null;
+  /** null — просматриваемая (текущая) сессия; у результатов поиска — сессия записи. */
+  session: Session | null;
+  openInBrowser: boolean;
+}
+
+export interface PopupBlock {
+  key: string;
+  kind: 'pinned' | 'group' | 'tab';
+  /** Подпись для секции/группы. */
+  label?: string;
+  count?: number;
+  /** Свёрнутая группа: строк в `rows` нет. */
+  collapsed?: boolean;
+  rows: PopupRow[];
+}
+
+export interface PopupModel {
+  blocks: PopupBlock[];
+}
+
+function popupRow(
+  tab: TabRecord,
+  groupsById: ReadonlyMap<string, TabGroup>,
+  openInBrowser: ReadonlySet<string>,
+): PopupRow {
+  return {
+    key: `tab:${tab.id}`,
+    tab,
+    group: tab.groupId ? groupsById.get(tab.groupId) ?? null : null,
+    session: null,
+    openInBrowser: openInBrowser.has(tab.url),
+  };
+}
+
+/**
+ * Модель попапа без запроса: закреплённые секция, затем верхний уровень — одиночные записи
+ * и группы в порядке sortKey. Группы сворачиваются по `collapsedGroupIds` (в UI — по клику
+ * на заголовок); пустые группы остаются заголовком. Порядок совпадает с плоским порядком
+ * сессии (закреплённые → верхний уровень).
+ */
+export function buildPopupModel(
+  tabs: readonly TabRecord[],
+  groups: readonly TabGroup[],
+  options?: {
+    collapsedGroupIds?: ReadonlySet<string>;
+    openInBrowser?: ReadonlySet<string>;
+    /** Подпись секции закреплённых; по умолчанию «Закреплённые». */
+    pinnedLabel?: string;
+  },
+): PopupModel {
+  const groupsById = new Map(groups.map((group) => [group.id, group]));
+  const openInBrowser = options?.openInBrowser ?? new Set<string>();
+  const collapsedGroupIds = options?.collapsedGroupIds ?? new Set<string>();
+  const pinnedLabel = options?.pinnedLabel ?? 'Закреплённые';
+  const row = (tab: TabRecord): PopupRow => popupRow(tab, groupsById, openInBrowser);
+
+  const blocks: PopupBlock[] = [];
+  const pinned = sortByKey(tabs.filter((tab) => tab.pinned));
+  if (pinned.length > 0) {
+    blocks.push({
+      key: 'pinned',
+      kind: 'pinned',
+      label: pinnedLabel,
+      count: pinned.length,
+      rows: pinned.map(row),
+    });
+  }
+
+  const unpinned = tabs.filter((tab) => !tab.pinned);
+  type TopEntry =
+    | { kind: 'tab'; sortKey: string; tie: string; tab: TabRecord }
+    | { kind: 'group'; sortKey: string; tie: string; group: TabGroup; children: TabRecord[] };
+  const top: TopEntry[] = [];
+  for (const tab of unpinned) {
+    if (tab.groupId === null || !groupsById.has(tab.groupId)) {
+      top.push({ kind: 'tab', sortKey: tab.sortKey, tie: `t:${tab.id}`, tab });
+    }
+  }
+  for (const group of groups) {
+    top.push({
+      kind: 'group',
+      sortKey: group.sortKey,
+      tie: `g:${group.id}`,
+      group,
+      children: sortByKey(unpinned.filter((tab) => tab.groupId === group.id)),
+    });
+  }
+  top.sort((a, b) => {
+    if (a.sortKey !== b.sortKey) return a.sortKey < b.sortKey ? -1 : 1;
+    return a.tie < b.tie ? -1 : a.tie > b.tie ? 1 : 0;
+  });
+
+  for (const entry of top) {
+    if (entry.kind === 'tab') {
+      blocks.push({ key: `tab:${entry.tab.id}`, kind: 'tab', rows: [row(entry.tab)] });
+      continue;
+    }
+    const collapsed = collapsedGroupIds.has(entry.group.id);
+    blocks.push({
+      key: `group:${entry.group.id}`,
+      kind: 'group',
+      label: entry.group.name,
+      count: entry.children.length,
+      collapsed,
+      rows: collapsed ? [] : entry.children.map(row),
+    });
+  }
+
+  return { blocks };
+}
+
+/** Модель попапа с запросом: плоские результаты поиска с сессией и группой. */
+export function buildSearchPopupModel(
+  results: readonly SearchResult[],
+  openInBrowser: ReadonlySet<string>,
+): PopupModel {
+  const blocks: PopupBlock[] = results.map((result) => ({
+    key: `tab:${result.tab.id}`,
+    kind: 'tab',
+    rows: [
+      {
+        key: `tab:${result.tab.id}`,
+        tab: result.tab,
+        group: result.group,
+        session: result.session,
+        openInBrowser: openInBrowser.has(result.tab.url),
+      },
+    ],
+  }));
+  return { blocks };
 }

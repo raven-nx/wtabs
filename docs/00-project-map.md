@@ -52,6 +52,7 @@ Service Worker (entrypoints/background.ts → src/service)
 | `src/core/fields.ts` | Системные поля, `ViewConfig` по умолчанию, форматирование |
 | `src/core/plan.ts` | Плоский порядок, проверка открываемости URL |
 | `src/core/reconcile.ts` | Сопоставление записей с live-вкладками и `DiffSummary` |
+| `src/core/search.ts` | Поиск записей по всем сессиям (`searchTabsAcrossSessions`): название/URL/группа/сессия, релевантность (M5-03) |
 | `src/core/pull.ts` | План Pull (`pullSession`): что создать/обновить и новые `sortKey` |
 | `src/core/move.ts` | План перемещения записей (`planMove`) |
 | `src/core/selection.ts` | Выделение: клик, диапазон, инверсия, рамка |
@@ -87,6 +88,7 @@ Service Worker (entrypoints/background.ts → src/service)
 
 - **RPC:** UI → `rpc-client` → порт SW (`entrypoints/background.ts` → `WTabsService.handle`). Read-only `getSnapshot`/`getTrash`/`getSessionDetails`/`exportData` не рассылают `state-changed`; события — `state-changed` и `live-changed`. См. [docs/02 §2.3](02-architecture.md#23-service-worker-жизненный-цикл-rpc-очередь).
 - **Просмотр сессий:** `viewedSessionId` — локальное состояние UI-стора (`src/ui/store.ts`); состав произвольной сессии — read-only `getSessionDetails`; мутации работают по явному `sessionId`/ID сущности для любой сессии без изменения runtime-привязок активной; активная переключается только `switchSession` («Сделать активной и применить»). См. [docs/02 §2.17.1](02-architecture.md#2171-просматриваемая-и-активная-сессии-m5-01--реализовано).
+- **Попап-поиск (M5-03):** read-only `searchRecords(query)` + чистая `searchTabsAcrossSessions` в `src/core/search.ts`; результат содержит запись, сессию и группу; без запроса попап показывает просматриваемую сессию через `getSessionDetails`/снимок и `buildPopupModel`, с запросом — плоские результаты через `buildSearchPopupModel`. См. [docs/02 §2.17.3](02-architecture.md#2173-попап-поиск-m5-03--реализовано).
 - **Pull (capture):** чтение реальных вкладок/групп → `reconcile`/diff → `pullSession` → сохранение в БД; записи, отсутствующие в браузере, не удаляются. См. [docs/02 §2.6](02-architecture.md).
 - **Apply:** предпросмотр, опция «Добавить новые вкладки», `skipped` для неоткрывающихся URL, закрываемые вкладки — в корзину; идемпотентно, записи из БД не удаляет. См. [docs/02 §2.7](02-architecture.md).
 - **Переключение сессий:** режимы `ask` / `save-and-switch` / `switch-without-saving`. См. [docs/02 §2.8](02-architecture.md#28-переключение-сессий).

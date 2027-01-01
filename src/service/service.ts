@@ -15,6 +15,8 @@ import {
 import { buildFlatOrder, isNewTabUrl, isOpenableUrl, isRestorableUrl, unrestorableReason } from '../core/plan';
 import { pullSession } from '../core/pull';
 import { computeDiff, matchSessionToLive } from '../core/reconcile';
+import { searchTabsAcrossSessions } from '../core/search';
+import type { SearchResult } from '../core/search';
 import { planTrashCleanup, tombstonesForBatch } from '../core/trash';
 import {
   countExportData,
@@ -204,6 +206,8 @@ export class WTabsService {
         return this.getTrashInternal();
       case 'getSessionDetails':
         return this.getSessionDetailsInternal(requireString(p.sessionId, 'sessionId'));
+      case 'searchRecords':
+        return this.searchRecords(requireString(p.query, 'query'));
       case 'capture':
         return this.captureInternal();
       case 'apply':
@@ -310,6 +314,18 @@ export class WTabsService {
       tabs: [...tabs].sort(compareBySortKey),
       view: session.view ?? null,
     };
+  }
+
+  /** Read-only поиск записей по всем сессиям (M5-03): не меняет БД и не рассылает события. */
+  private async searchRecords(query: string): Promise<SearchResult[]> {
+    const trimmed = query.trim();
+    if (trimmed.length === 0) return [];
+    const [sessions, groups, tabs] = await Promise.all([
+      repo.getAllSessions(),
+      repo.getAllGroups(),
+      repo.getAllTabs(),
+    ]);
+    return searchTabsAcrossSessions({ sessions, groups, tabs, query: trimmed });
   }
 
   private async switchSession(sessionId: string, saveCurrent: boolean): Promise<SessionSwitchResult> {

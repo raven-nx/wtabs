@@ -21,11 +21,34 @@ const editingId = ref<string | null>(null);
 const editName = ref('');
 
 const expanded = ref<Set<string>>(new Set());
+// Группы в дереве сессии по умолчанию свёрнуты: храним только явно развёрнутые.
+const expandedTreeGroups = ref<Map<string, Set<string>>>(new Map());
 const detailsById = ref<Record<string, SessionDetails | null>>({});
 const loading = ref<Set<string>>(new Set());
 
 function isExpanded(sessionId: string): boolean {
   return expanded.value.has(sessionId);
+}
+
+function isTreeGroupExpanded(sessionId: string, groupId: string): boolean {
+  return expandedTreeGroups.value.get(sessionId)?.has(groupId) ?? false;
+}
+
+function toggleTreeGroup(sessionId: string, groupId: string): void {
+  const next = new Map(expandedTreeGroups.value);
+  const groups = new Set(next.get(sessionId) ?? []);
+  if (groups.has(groupId)) groups.delete(groupId);
+  else groups.add(groupId);
+  if (groups.size > 0) next.set(sessionId, groups);
+  else next.delete(sessionId);
+  expandedTreeGroups.value = next;
+}
+
+function collapseTreeGroups(sessionId: string): void {
+  if (!expandedTreeGroups.value.has(sessionId)) return;
+  const next = new Map(expandedTreeGroups.value);
+  next.delete(sessionId);
+  expandedTreeGroups.value = next;
 }
 
 function isLoading(sessionId: string): boolean {
@@ -51,6 +74,8 @@ async function ensureDetails(sessionId: string, force = false): Promise<SessionD
 async function toggleExpanded(session: SessionSummary): Promise<void> {
   if (isExpanded(session.id)) {
     expanded.value.delete(session.id);
+    // При следующем раскрытии группы снова свёрнуты по умолчанию.
+    collapseTreeGroups(session.id);
     return;
   }
   expanded.value.add(session.id);
@@ -58,6 +83,7 @@ async function toggleExpanded(session: SessionSummary): Promise<void> {
     await ensureDetails(session.id);
   } catch (error) {
     expanded.value.delete(session.id);
+    collapseTreeGroups(session.id);
     console.error('M5-02: не удалось загрузить состав сессии', error);
   }
 }
@@ -337,20 +363,32 @@ async function commitEdit(session: SessionSummary): Promise<void> {
               :key="`g-${group.id}`"
               class="tree-group"
             >
-              <div class="tree-group-head">
+              <button
+                type="button"
+                class="tree-group-head"
+                :aria-expanded="isTreeGroupExpanded(session.id, group.id)"
+                :title="isTreeGroupExpanded(session.id, group.id) ? t.groupCollapse : t.groupExpand"
+                @click.stop="toggleTreeGroup(session.id, group.id)"
+                @dblclick.stop
+              >
+                <span class="tree-group-chevron" aria-hidden="true">
+                  {{ isTreeGroupExpanded(session.id, group.id) ? '▾' : '▸' }}
+                </span>
                 <span class="tree-group-name">{{ group.name }}</span>
                 <span class="tree-count wt-muted">{{ groupTabs(session.id, group.id).length }}</span>
-              </div>
-              <button
-                v-for="tab in groupTabs(session.id, group.id)"
-                :key="tab.id"
-                type="button"
-                class="tree-link"
-                :title="tab.url"
-                @click.stop="store.openRecord(tab.id)"
-              >
-                <span class="tree-name">{{ tab.title }}</span>
               </button>
+              <template v-if="isTreeGroupExpanded(session.id, group.id)">
+                <button
+                  v-for="tab in groupTabs(session.id, group.id)"
+                  :key="tab.id"
+                  type="button"
+                  class="tree-link"
+                  :title="tab.url"
+                  @click.stop="store.openRecord(tab.id)"
+                >
+                  <span class="tree-name">{{ tab.title }}</span>
+                </button>
+              </template>
             </li>
             <li
               v-for="tab in ungroupedTabs(session.id)"
@@ -727,12 +765,49 @@ async function commitEdit(session: SessionSummary): Promise<void> {
 
 .tree-group-head {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  align-items: center;
   gap: var(--wt-sp-2);
-  padding: var(--wt-sp-1) var(--wt-sp-2);
+  width: 100%;
+  padding: 2px var(--wt-sp-2);
+  border: 0;
+  border-radius: var(--wt-radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
   font-size: var(--wt-font-size-xs);
-  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tree-group-head:hover {
+  background: var(--wt-hover);
+}
+
+.tree-group-head:focus-visible {
+  outline: 1px solid var(--wt-accent);
+  outline-offset: -1px;
+}
+
+.tree-group-chevron {
+  flex: none;
+  width: 10px;
+  color: var(--wt-muted);
+  font-size: 10px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.tree-group-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+}
+
+.tree-group-head .tree-count {
+  font-weight: 400;
 }
 
 .tree-link {

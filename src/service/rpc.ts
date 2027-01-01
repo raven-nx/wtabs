@@ -67,6 +67,7 @@ export const READ_ONLY_RPC_METHODS = [
   'getTrash',
   'getSessionDetails',
   'exportData',
+  'searchRecords',
 ] as const;
 
 export type ReadOnlyRpcMethod = (typeof READ_ONLY_RPC_METHODS)[number];

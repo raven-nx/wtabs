@@ -1,19 +1,28 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
-import type { TabRecord } from '../../src/core/types';
-import { buildPaneModel, faviconHue, faviconLetter, prettyUrl } from '../../src/ui/derive';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import type { SearchResult } from '../../src/core/search';
+import type { PopupModel, PopupRow } from '../../src/ui/derive';
+import { buildPopupModel, buildSearchPopupModel, faviconHue, faviconLetter, prettyUrl } from '../../src/ui/derive';
+import { rpc } from '../../src/ui/rpc-client';
 import { openAppPage } from '../../src/ui/navigation';
 import { errorText, state, toast, viewedGroups, viewedTabs } from '../../src/ui/store';
 import * as store from '../../src/ui/store';
 import { t } from '../../src/ui/texts';
 import { APP_VERSION } from '../../src/shared/defaults';
 
-const POPUP_MAX_RESULTS = 8;
+const POPUP_SEARCH_DEBOUNCE_MS = 150;
 
 const failedFavicons = reactive(new Set<string>());
 const query = ref('');
+const results = ref<SearchResult[]>([]);
+const searchStatus = ref<'idle' | 'loading' | 'error'>('idle');
+const searchError = ref('');
+const collapsedGroups = ref(new Set<string>());
+const selectedIndex = ref(0);
+const listRef = ref<HTMLElement | null>(null);
+let searchSeq = 0;
+let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
-const snap = computed(() => state.snapshot);
 const sessions = computed(() => state.snapshot?.sessions ?? []);
 const activeId = computed(() => state.snapshot?.activeSessionId ?? '');
 const viewedId = computed(() => store.currentViewedId() ?? '');
@@ -42,38 +51,176 @@ const applyDisabled = computed(
 );
 const applyTitle = computed(() => (diffCount.value > 0 ? t.applyTitle : t.allMatchTitle));
 
-// В попапе закреплённые всегда показываются: это быстрый список всех вкладок,
-// а не панель сессии со сворачиваемой секцией.
-const model = computed(() =>
-  snap.value
-    ? buildPaneModel(
-        {
-          tabs: viewedTabs.value,
-          groups: viewedGroups.value,
-          fields: snap.value.fields,
-          missingIds: [],
-        },
-        query.value,
-      )
-    : null,
-);
-const tabsById = computed(
-  () => new Map(viewedTabs.value.map((tab) => [tab.id, tab] as const)),
-);
-const results = computed<TabRecord[]>(() => {
-  const m = model.value;
-  if (!m) return [];
-  const out: TabRecord[] = [];
-  for (const id of m.visibleIds) {
-    const tab = tabsById.value.get(id);
-    if (tab) out.push(tab);
-    if (out.length >= POPUP_MAX_RESULTS) break;
+const hasQuery = computed(() => query.value.trim().length > 0);
+
+const liveUrls = computed(() => {
+  const urls = new Set<string>();
+  for (const tab of state.snapshot?.live ?? []) {
+    if (tab.url) urls.add(tab.url);
   }
-  return out;
+  return urls;
 });
-const matchedCount = computed(() => model.value?.shown ?? 0);
-const hasMore = computed(() => matchedCount.value > results.value.length);
-const emptyText = computed(() => (query.value.trim() ? t.popupNothingFound : t.popupSessionEmpty));
+
+const popupModel = computed<PopupModel>(() => {
+  if (hasQuery.value) return buildSearchPopupModel(results.value, liveUrls.value);
+  return buildPopupModel(viewedTabs.value, viewedGroups.value, {
+    collapsedGroupIds: collapsedGroups.value,
+    openInBrowser: liveUrls.value,
+    pinnedLabel: t.popupPinned,
+  });
+});
+
+type PopupEntry =
+  | { key: string; kind: 'section' | 'group'; label?: string; count?: number; collapsed?: boolean }
+  | { key: string; kind: 'tab'; row: PopupRow };
+
+const displayEntries = computed<PopupEntry[]>(() => {
+  const entries: PopupEntry[] = [];
+  for (const block of popupModel.value.blocks) {
+    if (block.kind === 'tab') {
+      const row = block.rows[0];
+      if (row) entries.push({ key: row.key, kind: 'tab', row });
+      continue;
+    }
+    if (block.kind === 'pinned') {
+      entries.push({ key: block.key, kind: 'section', label: block.label, count: block.count });
+    } else {
+      entries.push({
+        key: block.key,
+        kind: 'group',
+        label: block.label,
+        count: block.count,
+        collapsed: block.collapsed,
+      });
+    }
+    for (const row of block.rows) entries.push({ key: row.key, kind: 'tab', row });
+  }
+  return entries;
+});
+
+const flatRows = computed(() =>
+  displayEntries.value.filter((entry): entry is Extract<PopupEntry, { kind: 'tab' }> => entry.kind === 'tab'),
+);
+const rowIndexByKey = computed(
+  () => new Map(flatRows.value.map((entry, index) => [entry.row.key, index] as const)),
+);
+const activeIndex = computed(() => Math.min(selectedIndex.value, Math.max(flatRows.value.length - 1, 0)));
+const activeRow = computed(() => flatRows.value[activeIndex.value]?.row ?? null);
+
+watch(results, () => {
+  selectedIndex.value = 0;
+});
+
+watch(viewedId, () => {
+  collapsedGroups.value = new Set();
+  selectedIndex.value = 0;
+});
+
+watch(activeIndex, () => {
+  void scrollActiveIntoView();
+});
+
+watch(query, () => {
+  selectedIndex.value = 0;
+  if (searchTimer !== null) {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+  }
+  searchSeq += 1;
+  if (!hasQuery.value) {
+    results.value = [];
+    searchStatus.value = 'idle';
+    searchError.value = '';
+    return;
+  }
+  searchStatus.value = 'loading';
+  const seq = searchSeq;
+  searchTimer = setTimeout(() => {
+    searchTimer = null;
+    void runSearch(seq, query.value.trim());
+  }, POPUP_SEARCH_DEBOUNCE_MS);
+});
+
+async function runSearch(seq: number, value: string): Promise<void> {
+  try {
+    const rows = await rpc.call<SearchResult[]>('searchRecords', { query: value });
+    if (seq !== searchSeq) return;
+    results.value = rows;
+    searchStatus.value = 'idle';
+    searchError.value = '';
+  } catch (error) {
+    if (seq !== searchSeq) return;
+    results.value = [];
+    searchStatus.value = 'error';
+    searchError.value = errorText(error);
+  }
+}
+
+function retrySearch(): void {
+  if (!hasQuery.value) return;
+  searchStatus.value = 'loading';
+  const seq = (searchSeq += 1);
+  void runSearch(seq, query.value.trim());
+}
+
+function toggleGroup(key: string): void {
+  const groupId = key.startsWith('group:') ? key.slice('group:'.length) : key;
+  const next = new Set(collapsedGroups.value);
+  if (next.has(groupId)) next.delete(groupId);
+  else next.add(groupId);
+  collapsedGroups.value = next;
+}
+
+async function scrollActiveIntoView(): Promise<void> {
+  await nextTick();
+  const element = listRef.value?.querySelector<HTMLElement>('[data-active="true"]');
+  if (!element) return;
+  element.scrollIntoView({ block: 'nearest' });
+  // Пока фокус остался в списке на другой строке, переносим его на активную,
+  // чтобы Enter активировал именно выбранную строку.
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active.closest('.pop-list') !== null && active !== element) {
+    element.focus({ preventScroll: true });
+  }
+}
+
+async function activateRow(id: string): Promise<void> {
+  try {
+    await rpc.call('activateRecord', { id });
+  } catch (error) {
+    toast('error', errorText(error));
+    return;
+  }
+  window.close();
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  const target = event.target as HTMLElement | null;
+  // В селекторе сессии стрелки и Enter работают нативно, Esc — как обычно.
+  if (target instanceof HTMLSelectElement && event.key !== 'Escape') return;
+  // Enter на строке срабатывает нативным кликом по кнопке.
+  if (event.key === 'Enter' && target instanceof HTMLButtonElement && target.classList.contains('pop-item')) {
+    return;
+  }
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (flatRows.value.length === 0) return;
+    event.preventDefault();
+    const delta = event.key === 'ArrowDown' ? 1 : -1;
+    selectedIndex.value = (activeIndex.value + delta + flatRows.value.length) % flatRows.value.length;
+  } else if (event.key === 'Enter') {
+    const row = activeRow.value;
+    if (!row) return;
+    event.preventDefault();
+    void activateRow(row.tab.id);
+  } else if (event.key === 'Escape') {
+    if (query.value) {
+      event.preventDefault();
+      query.value = '';
+      return;
+    }
+    window.close();
+  }
+}
 
 function toastIcon(kind: 'info' | 'success' | 'error'): string {
   if (kind === 'success') return '✓';
@@ -108,10 +255,6 @@ function onApply(): void {
   void store.runApply(false);
 }
 
-function onRecordClick(tab: TabRecord): void {
-  void store.activateRecord(tab.id);
-}
-
 // ---------- Просматриваемая сессия (только попап) ----------
 
 function onSessionSelect(event: Event): void {
@@ -122,6 +265,10 @@ function onSessionSelect(event: Event): void {
     return;
   }
   // Выбор в попапе меняет только просматриваемую сессию, активная остаётся прежней.
+  // При смене сессии поиск сбрасывается, а группы развёрнуты по умолчанию.
+  query.value = '';
+  collapsedGroups.value = new Set();
+  selectedIndex.value = 0;
   void store.viewSession(targetId);
 }
 
@@ -131,7 +278,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="popup">
+  <div class="popup" @keydown="onKeydown">
     <header class="pop-head">
       <div class="pop-brand">
         <span class="pop-mark" aria-hidden="true">W</span>
@@ -153,7 +300,7 @@ onMounted(() => {
       </select>
     </header>
 
-    <div v-if="!snap" class="pop-state">
+    <div v-if="!state.snapshot" class="pop-state">
       <template v-if="state.loadError">
         <div class="pop-state-title">{{ t.loadErrorTitle }}</div>
         <div class="wt-muted">{{ state.loadError }}</div>
@@ -226,47 +373,88 @@ onMounted(() => {
         />
       </div>
 
-      <div class="pop-list" role="list">
-        <div v-if="!viewingActive && !viewedReady" class="pop-empty wt-muted">
-          <template v-if="state.viewedError">
-            {{ t.viewedLoadError }}: {{ state.viewedError }}
-            <button type="button" class="wt-btn wt-btn-sm" @click="store.reloadViewed()">
-              {{ t.retry }}
-            </button>
-          </template>
-          <template v-else>{{ t.loading }}</template>
-        </div>
-        <button
-          v-for="tab in viewedReady ? results : []"
-          :key="tab.id"
-          type="button"
-          class="pop-item"
-          role="listitem"
-          :title="tab.url"
-          @click="onRecordClick(tab)"
-        >
-          <span class="cell-icon">
-            <img
-              v-if="tab.faviconUrl && !failedFavicons.has(tab.id)"
-              class="favicon"
-              :src="tab.faviconUrl"
-              alt=""
-              draggable="false"
-              @error="failedFavicons.add(tab.id)"
-            />
-            <span v-else class="favicon favicon-fallback" :data-hue="faviconHue(tab)" aria-hidden="true">
-              {{ faviconLetter(tab) }}
-            </span>
-          </span>
-          <span class="pop-item-main">
-            <span class="pop-item-title">{{ tab.title || t.noTitle }}</span>
-            <span v-if="tab.url" class="pop-item-url">{{ prettyUrl(tab.url, 64) }}</span>
-          </span>
-        </button>
+      <div ref="listRef" class="pop-list" role="listbox" :aria-label="t.popupResultsAria">
+          <div v-if="!viewingActive && !viewedReady" class="pop-empty wt-muted">
+            <template v-if="state.viewedError">
+              {{ t.viewedLoadError }}: {{ state.viewedError }}
+              <button type="button" class="wt-btn wt-btn-sm" @click="store.reloadViewed()">
+                {{ t.retry }}
+              </button>
+            </template>
+            <template v-else>{{ t.loading }}</template>
+          </div>
 
-        <div v-if="viewedReady && results.length === 0" class="pop-empty wt-muted">{{ emptyText }}</div>
-        <div v-else-if="viewedReady && hasMore" class="pop-more wt-muted">{{ t.popupMoreRecords }}</div>
-      </div>
+          <template v-else>
+            <div v-if="hasQuery && searchStatus === 'loading'" class="pop-empty wt-muted">
+              {{ t.popupSearchLoading }}
+            </div>
+            <div v-else-if="hasQuery && searchStatus === 'error'" class="pop-empty wt-muted">
+              <div>{{ t.popupSearchError }}: {{ searchError }}</div>
+              <button type="button" class="wt-btn wt-btn-sm" @click="retrySearch">{{ t.retry }}</button>
+            </div>
+            <div v-else-if="displayEntries.length === 0" class="pop-empty wt-muted">
+              {{ hasQuery ? t.popupNothingFound : t.popupSessionEmpty }}
+            </div>
+
+            <template v-if="displayEntries.length > 0">
+              <template v-for="entry in displayEntries" :key="entry.key">
+                <button
+                  v-if="entry.kind === 'tab'"
+                  type="button"
+                  role="option"
+                  class="pop-item"
+                  :class="{ 'is-active': (rowIndexByKey.get(entry.row.key) ?? 0) === activeIndex }"
+                  :data-active="(rowIndexByKey.get(entry.row.key) ?? 0) === activeIndex ? 'true' : 'false'"
+                  :title="entry.row.tab.url"
+                  @mouseenter="selectedIndex = rowIndexByKey.get(entry.row.key) ?? 0"
+                  @click="activateRow(entry.row.tab.id)"
+                >
+                  <span class="cell-icon">
+                    <img
+                      v-if="entry.row.tab.faviconUrl && !failedFavicons.has(entry.row.tab.id)"
+                      class="favicon"
+                      :src="entry.row.tab.faviconUrl"
+                      alt=""
+                      draggable="false"
+                      @error="failedFavicons.add(entry.row.tab.id)"
+                    />
+                    <span
+                      v-else
+                      class="favicon favicon-fallback"
+                      :data-hue="faviconHue(entry.row.tab)"
+                      aria-hidden="true"
+                    >{{ faviconLetter(entry.row.tab) }}</span>
+                  </span>
+                  <span class="pop-item-main">
+                    <span class="pop-item-title">{{ entry.row.tab.title || t.noTitle }}</span>
+                    <span v-if="entry.row.tab.url" class="pop-item-url">{{ prettyUrl(entry.row.tab.url, 64) }}</span>
+                    <span class="pop-item-meta">
+                      <span v-if="entry.row.session">{{ t.popupSession }}: {{ entry.row.session.name }}</span>
+                      <span v-if="entry.row.group">{{ t.popupGroup }}: {{ entry.row.group.name }}</span>
+                      <span v-if="entry.row.openInBrowser" class="pop-open">{{ t.popupOpenInBrowser }}</span>
+                    </span>
+                  </span>
+                </button>
+                <div v-else-if="entry.kind === 'section'" class="pop-section">
+                  <span class="pop-section-label">{{ entry.label }}</span>
+                  <span class="pop-section-count">{{ entry.count }}</span>
+                </div>
+                <button
+                  v-else
+                  type="button"
+                  class="pop-group"
+                  :class="{ 'is-collapsed': entry.collapsed }"
+                  :aria-expanded="!entry.collapsed"
+                  @click="toggleGroup(entry.key)"
+                >
+                  <span class="pop-group-chevron" aria-hidden="true">{{ entry.collapsed ? '▸' : '▾' }}</span>
+                  <span class="pop-group-name">{{ entry.label }}</span>
+                  <span class="pop-group-count">{{ entry.count }}</span>
+                </button>
+              </template>
+            </template>
+          </template>
+        </div>
     </template>
 
     <div v-if="state.toasts.length > 0" class="toasts" aria-live="polite">
@@ -299,6 +487,7 @@ onMounted(() => {
   flex-direction: column;
   width: var(--wt-popup-w);
   max-height: 580px;
+  overflow: hidden;
   background: var(--wt-bg);
   color: var(--wt-text);
 }
@@ -459,9 +648,12 @@ onMounted(() => {
 .pop-list {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-height: 0;
+  max-height: 460px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   padding: 0 var(--wt-sp-3) var(--wt-sp-4);
   border-top: 1px solid var(--wt-border);
   background: var(--wt-surface);
@@ -491,6 +683,17 @@ onMounted(() => {
 .pop-item:hover {
   background: var(--wt-hover);
   border-left-color: var(--wt-accent);
+}
+
+.pop-item.is-active {
+  background: var(--wt-accent-soft);
+  border-left-color: var(--wt-accent);
+}
+
+.pop-item:focus-visible,
+.pop-group:focus-visible {
+  outline: 2px solid var(--wt-accent);
+  outline-offset: -2px;
 }
 
 .cell-icon {
@@ -564,8 +767,91 @@ onMounted(() => {
   line-height: 1.25;
 }
 
-.pop-empty,
-.pop-more {
+.pop-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--wt-sp-2);
+  font-size: var(--wt-font-size-xs);
+  line-height: 1.3;
+  color: var(--wt-muted);
+}
+
+.pop-open {
+  color: var(--wt-read);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.pop-section {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--wt-sp-3);
+  padding: var(--wt-sp-2) var(--wt-sp-4);
+  border-bottom: 1px solid var(--wt-border);
+  background: var(--wt-surface-2);
+  font-size: var(--wt-font-size-xs);
+  font-weight: 600;
+}
+
+.pop-section-label {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pop-section-count {
+  color: var(--wt-muted);
+  font-weight: 500;
+}
+
+.pop-group {
+  display: flex;
+  align-items: center;
+  gap: var(--wt-sp-3);
+  width: 100%;
+  min-height: var(--wt-row-h);
+  padding: var(--wt-sp-2) var(--wt-sp-4);
+  border: 0;
+  border-bottom: 1px solid var(--wt-border);
+  background: transparent;
+  color: var(--wt-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.pop-group:hover {
+  background: var(--wt-hover);
+}
+
+.pop-group.is-collapsed .pop-group-name {
+  color: var(--wt-muted);
+}
+
+.pop-group-chevron {
+  flex: none;
+  width: var(--wt-row-action);
+  color: var(--wt-muted);
+}
+
+.pop-group-name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.pop-group-count {
+  flex: none;
+  color: var(--wt-muted);
+  font-size: var(--wt-font-size-xs);
+}
+
+.pop-empty {
   padding: var(--wt-sp-5) var(--wt-sp-4);
   text-align: center;
   font-size: var(--wt-font-size-sm);

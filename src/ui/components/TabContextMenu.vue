@@ -94,6 +94,11 @@ function runSwitch(): void {
   run(() => store.activateRecord(props.tab.id));
 }
 
+function runDuplicate(): void {
+  const ids = [...props.ids];
+  run(() => store.duplicateTabs(ids));
+}
+
 function runCopy(): void {
   const ids = [...props.ids];
   run(() => store.copyLinks(ids));
@@ -172,6 +177,10 @@ function requestRename(): void {
     <button type="button" class="ctx-item" role="menuitem" @click="requestRename">
       <span class="ctx-ico" aria-hidden="true">✎</span>
       <span class="ctx-label">{{ t.ctxRename }}</span>
+    </button>
+    <button type="button" class="ctx-item" role="menuitem" @click="runDuplicate">
+      <span class="ctx-ico" aria-hidden="true">❐</span>
+      <span class="ctx-label">{{ t.ctxDuplicate }}</span>
     </button>
     <button type="button" class="ctx-item" role="menuitem" @click="runCopy">
       <span class="ctx-ico" aria-hidden="true">⧉</span>

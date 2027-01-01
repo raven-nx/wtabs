@@ -13,12 +13,15 @@ import TrashDrawer from '../../src/ui/components/TrashDrawer.vue';
 import { APP_VERSION } from '../../src/shared/defaults';
 import { state } from '../../src/ui/store';
 import * as store from '../../src/ui/store';
-import { THEME_LABELS, recordsCount, t } from '../../src/ui/texts';
+import { THEME_LABELS, recordsCount, t, viewingInactiveNotice } from '../../src/ui/texts';
 
 const searchInput = ref<HTMLInputElement | null>(null);
 
 const sessions = computed(() => state.snapshot?.sessions ?? []);
-const activeId = computed(() => state.snapshot?.activeSessionId ?? '');
+const viewedId = computed(() => store.currentViewedId() ?? '');
+const viewingActive = computed(() => store.isViewingActive());
+const viewedName = computed(() => store.viewedSession()?.name ?? '');
+const activeName = computed(() => store.activeSession()?.name ?? null);
 const diffCount = computed(() => store.totalDiff());
 const trashCount = computed(() => state.snapshot?.trashCount ?? 0);
 const trashTitle = computed(() =>
@@ -54,14 +57,18 @@ const toastIcon = (kind: 'info' | 'success' | 'error'): string => {
 function onSessionSelect(event: Event): void {
   const select = event.target as HTMLSelectElement;
   const targetId = select.value;
-  const current = activeId.value;
-  if (!targetId || targetId === current) {
-    select.value = current;
+  if (!targetId || targetId === viewedId.value) {
+    select.value = viewedId.value;
     return;
   }
+  // Селектор меняет только просматриваемую сессию; активная — явным действием.
+  void store.viewSession(targetId);
+}
+
+function makeViewedActive(): void {
+  const targetId = viewedId.value;
+  if (!targetId) return;
   store.requestSwitchSession(targetId);
-  // Возвращаем визуальное значение: активная сессия сменится только после подтверждения.
-  select.value = current;
 }
 
 function focusSearch(): void {
@@ -204,7 +211,7 @@ onBeforeUnmount(() => {
 
       <select
         class="wt-select session-select"
-        :value="activeId"
+        :value="viewedId"
         :aria-label="t.sessionSelectAria"
         :title="t.sessionSelectAria"
         :disabled="state.busy !== null || sessions.length === 0"
@@ -324,6 +331,19 @@ onBeforeUnmount(() => {
       <SessionsSidebar />
 
       <main class="workspace">
+        <div v-if="state.snapshot.activeSessionId && !viewingActive" class="view-banner">
+          <span class="view-banner-text">{{ viewingInactiveNotice(viewedName, activeName) }}</span>
+          <button
+            type="button"
+            class="wt-btn wt-btn-sm"
+            :disabled="state.busy !== null"
+            :title="t.makeActiveHint"
+            @click="makeViewedActive"
+          >
+            {{ t.makeActive }}
+          </button>
+        </div>
+
         <div v-if="state.snapshot.activeSessionId" class="pane-wrap">
           <TabPane />
         </div>
@@ -570,6 +590,22 @@ onBeforeUnmount(() => {
 .pane-wrap > :deep(*) {
   flex: 1 1 auto;
   min-height: 0;
+}
+
+.view-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--wt-sp-4);
+  flex: none;
+  padding: var(--wt-sp-3) var(--wt-sp-5);
+  background: var(--wt-accent-soft);
+  border-bottom: 1px solid var(--wt-border);
+  font-size: var(--wt-font-size-sm);
+}
+
+.view-banner-text {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 /* ---------- Загрузка, ошибка, заглушки ---------- */

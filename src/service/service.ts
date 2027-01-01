@@ -33,6 +33,7 @@ import type {
   MoveReport,
   RuntimeState,
   Session,
+  SessionDetails,
   SessionSwitchMode,
   SessionSwitchResult,
   SessionSummary,
@@ -81,6 +82,11 @@ function tabsLabel(n: number): string {
 
 function isSessionSwitchMode(value: unknown): value is SessionSwitchMode {
   return value === 'ask' || value === 'save-and-switch' || value === 'switch-without-saving';
+}
+
+function optionalSessionId(p: Record<string, unknown>): string | undefined {
+  if (!('sessionId' in p) || p.sessionId === undefined) return undefined;
+  return requireString(p.sessionId, 'sessionId');
 }
 
 function maxTopKey(tabs: readonly TabRecord[], groups: readonly TabGroup[]): string | null {
@@ -196,6 +202,8 @@ export class WTabsService {
         return this.getSnapshot();
       case 'getTrash':
         return this.getTrashInternal();
+      case 'getSessionDetails':
+        return this.getSessionDetailsInternal(requireString(p.sessionId, 'sessionId'));
       case 'capture':
         return this.captureInternal();
       case 'apply':
@@ -216,7 +224,7 @@ export class WTabsService {
       case 'setFlag':
         return this.setFlag(asObject(params));
       case 'deleteTabs':
-        return this.deleteTabs(p.ids);
+        return this.deleteTabs(p.ids, optionalSessionId(p));
       case 'deleteGroup':
         return this.deleteGroup(requireString(p.groupId, 'groupId'));
       case 'updateGroup':
@@ -230,9 +238,9 @@ export class WTabsService {
       case 'activateRecord':
         return this.activateRecord(requireString(p.id, 'id'));
       case 'moveTabs':
-        return this.moveTabs(p.request);
+        return this.moveTabs(p.request, optionalSessionId(p));
       case 'updateView':
-        return this.updateView(asObject(p.patch));
+        return this.updateView(asObject(p.patch), optionalSessionId(p));
       case 'updateSettings':
         return this.updateSettings(asObject(p.patch));
       case 'exportData':
@@ -286,6 +294,22 @@ export class WTabsService {
     const next: Session = { ...session, name: name.trim(), updatedAt: Date.now() };
     await repo.putSession(next);
     return next;
+  }
+
+  /** Read-only состав произвольной сессии для просмотра/раскрытия. */
+  private async getSessionDetailsInternal(sessionId: string): Promise<SessionDetails> {
+    const session = await repo.getSession(sessionId);
+    if (!session) throw new ServiceError('NOT_FOUND', 'Сессия не найдена');
+    const [tabs, groups] = await Promise.all([
+      repo.getTabsBySession(sessionId),
+      repo.getGroupsBySession(sessionId),
+    ]);
+    return {
+      session,
+      groups: sortByKey(groups),
+      tabs: [...tabs].sort(compareBySortKey),
+      view: session.view ?? null,
+    };
   }
 
   private async switchSession(sessionId: string, saveCurrent: boolean): Promise<SessionSwitchResult> {
@@ -707,31 +731,26 @@ export class WTabsService {
     await repo.putTabs(changedRecords);
   }
 
-  private async deleteTabs(rawIds: unknown): Promise<void> {
+  private async deleteTabs(rawIds: unknown, sessionId?: string): Promise<void> {
     const ids = Array.isArray(rawIds)
       ? new Set(rawIds.filter((x): x is string => typeof x === 'string'))
       : new Set<string>();
     if (ids.size === 0) return;
-    const session = await this.getActiveSession();
-    if (!session) throw new ServiceError('NO_ACTIVE_SESSION', 'Нет активной сессии');
+    const activeSession = await this.getActiveSession();
+    let session: Session | null;
+    if (sessionId !== undefined) {
+      session = (await repo.getSession(sessionId)) ?? null;
+      if (!session) throw new ServiceError('NOT_FOUND', 'Сессия не найдена');
+    } else {
+      session = activeSession;
+      if (!session) throw new ServiceError('NO_ACTIVE_SESSION', 'Нет активной сессии');
+    }
     const tabs = await repo.getTabsBySession(session.id);
     const selected = tabs.filter((t) => ids.has(t.id));
     if (selected.length === 0) return;
 
-    const { live, runtime } = await this.readLive();
-    const matched = matchSessionToLive(
-      tabs,
-      live,
-      runtime.bindings,
-      this.orphanIdSet(runtime),
-    );
+    const isActive = activeSession?.id === session.id;
     const ts = Date.now();
-    for (const tab of selected) {
-      const lt = matched.matches.get(tab.id);
-      if (lt) runtime.orphanBindings[tab.id] = lt.nativeId;
-      delete runtime.bindings[tab.id];
-    }
-
     const batch: TrashBatch = {
       id: newId(),
       createdAt: ts,
@@ -741,12 +760,30 @@ export class WTabsService {
       groups: [],
       tabs: selected,
     };
+
+    let runtime: RuntimeState | null = null;
+    if (isActive) {
+      const liveCtx = await this.readLive();
+      const matched = matchSessionToLive(
+        tabs,
+        liveCtx.live,
+        liveCtx.runtime.bindings,
+        this.orphanIdSet(liveCtx.runtime),
+      );
+      runtime = liveCtx.runtime;
+      for (const tab of selected) {
+        const lt = matched.matches.get(tab.id);
+        if (lt) runtime.orphanBindings[tab.id] = lt.nativeId;
+        delete runtime.bindings[tab.id];
+      }
+    }
+
     const db = await getDb();
     const tx = db.transaction(['tabs', 'trash'], 'readwrite');
     void tx.objectStore('trash').put(batch);
     for (const tab of selected) void tx.objectStore('tabs').delete(tab.id);
     await tx.done;
-    await repo.saveRuntime(runtime);
+    if (runtime) await repo.saveRuntime(runtime);
     await this.pruneTrashInternal();
   }
 
@@ -797,15 +834,26 @@ export class WTabsService {
 
     const tabs = await repo.getTabsBySession(session.id);
     const children = tabs.filter((t) => t.groupId === groupId);
-    const { live, runtime } = await this.readLive();
-    const matched = matchSessionToLive(tabs, live, runtime.bindings, this.orphanIdSet(runtime));
+    const activeSession = await this.getActiveSession();
+    const isActive = activeSession?.id === session.id;
     const ts = Date.now();
-    for (const tab of children) {
-      const lt = matched.matches.get(tab.id);
-      if (lt) runtime.orphanBindings[tab.id] = lt.nativeId;
-      delete runtime.bindings[tab.id];
+    let runtime: RuntimeState | null = null;
+    if (isActive) {
+      const liveCtx = await this.readLive();
+      const matched = matchSessionToLive(
+        tabs,
+        liveCtx.live,
+        liveCtx.runtime.bindings,
+        this.orphanIdSet(liveCtx.runtime),
+      );
+      runtime = liveCtx.runtime;
+      for (const tab of children) {
+        const lt = matched.matches.get(tab.id);
+        if (lt) runtime.orphanBindings[tab.id] = lt.nativeId;
+        delete runtime.bindings[tab.id];
+      }
+      delete runtime.groupBindings[groupId];
     }
-    delete runtime.groupBindings[groupId];
 
     const batch: TrashBatch = {
       id: newId(),
@@ -821,7 +869,7 @@ export class WTabsService {
     for (const tab of children) void tx.objectStore('tabs').delete(tab.id);
     void tx.objectStore('groups').delete(groupId);
     await tx.done;
-    await repo.saveRuntime(runtime);
+    if (runtime) await repo.saveRuntime(runtime);
     await this.pruneTrashInternal();
   }
 
@@ -969,34 +1017,50 @@ export class WTabsService {
     return { nativeId: liveTab.nativeId };
   }
 
-  /** Переключиться на реальную вкладку, сопоставленную с записью. */
+  /**
+   * Открыть/активировать запись из любой сессии: если в управляемом окне есть live-вкладка
+   * (по привязке или точному URL) — активировать её, иначе открыть URL в новой вкладке.
+   */
   private async activateRecord(id: string): Promise<{ nativeId: number }> {
     const rec = await repo.getTab(id);
     if (!rec) throw new ServiceError('NOT_FOUND', 'Запись не найдена');
-    const { live, runtime } = await this.readLive();
-    const tabs = await repo.getTabsBySession(rec.sessionId);
-    const matched = matchSessionToLive(tabs, live, runtime.bindings, this.orphanIdSet(runtime));
-    const liveTab = matched.matches.get(id);
-    if (!liveTab) {
-      throw new ServiceError(
-        'NOT_FOUND',
-        'Вкладка не открыта в браузере. Примените сессию, чтобы открыть её.',
-      );
+    const activeSession = await this.getActiveSession();
+    const isActive = activeSession?.id === rec.sessionId;
+    let liveTab: LiveTab | undefined;
+    if (isActive) {
+      const { live, runtime } = await this.readLive();
+      const tabs = await repo.getTabsBySession(rec.sessionId);
+      const matched = matchSessionToLive(tabs, live, runtime.bindings, this.orphanIdSet(runtime));
+      liveTab = matched.matches.get(id);
+    } else {
+      // Для неактивной сессии привязки активной не используем — только точное совпадение URL.
+      const windowId = await this.ensureManagedWindowId();
+      const live = await this.adapter.listTabs(windowId);
+      liveTab = live.find((lt) => lt.url === rec.url);
     }
-    try {
-      await this.adapter.activateTab(liveTab.nativeId);
-    } catch (error) {
-      throw new ServiceError('BROWSER_API', `Не удалось переключиться на вкладку: ${errorMessage(error)}`);
+    if (liveTab) {
+      try {
+        await this.adapter.activateTab(liveTab.nativeId);
+      } catch (error) {
+        throw new ServiceError('BROWSER_API', `Не удалось переключиться на вкладку: ${errorMessage(error)}`);
+      }
+      return { nativeId: liveTab.nativeId };
     }
-    return { nativeId: liveTab.nativeId };
+    return this.openRecord(id);
   }
 
-  /** Перемещение записей активной сессии (reorder и смена группы) одной транзакцией. */
-  private async moveTabs(rawRequest: unknown): Promise<MoveReport> {
+  /** Перемещение записей сессии (reorder и смена группы) одной транзакцией. */
+  private async moveTabs(rawRequest: unknown, sessionId?: string): Promise<MoveReport> {
     const request = parseMoveRequest(rawRequest);
     if (!request) throw new ServiceError('VALIDATION', 'Некорректный запрос перемещения');
-    const session = await this.getActiveSession();
-    if (!session) throw new ServiceError('NO_ACTIVE_SESSION', 'Нет активной сессии');
+    let session: Session | null;
+    if (sessionId !== undefined) {
+      session = (await repo.getSession(sessionId)) ?? null;
+      if (!session) throw new ServiceError('NOT_FOUND', 'Сессия не найдена');
+    } else {
+      session = await this.getActiveSession();
+      if (!session) throw new ServiceError('NO_ACTIVE_SESSION', 'Нет активной сессии');
+    }
     const [tabs, groups] = await Promise.all([
       repo.getTabsBySession(session.id),
       repo.getGroupsBySession(session.id),
@@ -1068,9 +1132,15 @@ export class WTabsService {
     return changedTabs.length + changedGroups.length;
   }
 
-  private async updateView(patch: Record<string, unknown>): Promise<ViewConfig> {
-    const session = await this.getActiveSession();
-    if (!session) throw new ServiceError('NO_ACTIVE_SESSION', 'Нет активной сессии');
+  private async updateView(patch: Record<string, unknown>, sessionId?: string): Promise<ViewConfig> {
+    let session: Session | null;
+    if (sessionId !== undefined) {
+      session = (await repo.getSession(sessionId)) ?? null;
+      if (!session) throw new ServiceError('NOT_FOUND', 'Сессия не найдена');
+    } else {
+      session = await this.getActiveSession();
+      if (!session) throw new ServiceError('NO_ACTIVE_SESSION', 'Нет активной сессии');
+    }
     const allowed: Record<string, unknown> = {};
     for (const key of ['mode', 'urlDisplay', 'visibleFields', 'fieldWidths', 'sort', 'pinnedCollapsed']) {
       if (key in patch) allowed[key] = patch[key];

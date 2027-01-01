@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import type { TabRecord } from '../../core/types';
-import { state } from '../store';
+import { viewedTabs } from '../store';
 import * as store from '../store';
 import { t } from '../texts';
 import GroupPicker from './GroupPicker.vue';
@@ -27,7 +27,7 @@ const moveOpen = ref(false);
 
 const selectedTabs = computed<TabRecord[]>(() => {
   const wanted = new Set(props.ids);
-  return (state.snapshot?.tabs ?? []).filter((tab) => wanted.has(tab.id));
+  return viewedTabs.value.filter((tab) => wanted.has(tab.id));
 });
 const allFavorite = computed(
   () => selectedTabs.value.length > 0 && selectedTabs.value.every((tab) => tab.favorite),

@@ -12,6 +12,7 @@ import type {
   LocalSettings,
   MoveReport,
   Session,
+  SessionDetails,
   SessionSummary,
   SessionSwitchResult,
   Snapshot,
@@ -75,6 +76,12 @@ export type Dialog =
 
 interface UiState {
   snapshot: Snapshot | null;
+  /** Просматриваемая сессия (локальное состояние UI, не БД и не storage). */
+  viewedSessionId: string | null;
+  /** Состав просматриваемой сессии, когда она отличается от активной. */
+  viewedDetails: SessionDetails | null;
+  viewedLoading: boolean;
+  viewedError: string | null;
   /** Текст последней ошибки связи; null — связь есть. */
   loadError: string | null;
   busy: BusyKind;
@@ -98,6 +105,10 @@ interface UiState {
 
 export const state = reactive<UiState>({
   snapshot: null,
+  viewedSessionId: null,
+  viewedDetails: null,
+  viewedLoading: false,
+  viewedError: null,
   loadError: null,
   busy: null,
   selected: new Set<string>(),
@@ -126,19 +137,77 @@ const EMPTY_MODEL: PaneModel = {
   hasQuery: false,
 };
 
-export const pane = computed<PaneModel>(() =>
-  state.snapshot
-    ? buildPaneModel(state.snapshot, state.search, {
-        pinnedCollapsed: state.snapshot.activeView?.pinnedCollapsed ?? false,
-      })
-    : EMPTY_MODEL,
-);
+/** ID просматриваемой сессии; при старте и без выбора совпадает с активной. */
+export function currentViewedId(): string | null {
+  return state.viewedSessionId ?? state.snapshot?.activeSessionId ?? null;
+}
+
+/** Просматривается ли сейчас активная (браузерная) сессия. */
+export function isViewingActive(): boolean {
+  const snap = state.snapshot;
+  if (!snap) return true;
+  const viewed = currentViewedId();
+  return viewed === null || viewed === snap.activeSessionId;
+}
+
+function viewedDetailsFor(): SessionDetails | null {
+  const details = state.viewedDetails;
+  if (!details) return null;
+  return details.session.id === currentViewedId() ? details : null;
+}
+
+/** Записи просматриваемой сессии (для активной — из снимка). */
+export const viewedTabs = computed<TabRecord[]>(() => {
+  const snap = state.snapshot;
+  if (!snap) return [];
+  if (isViewingActive()) return snap.tabs;
+  return viewedDetailsFor()?.tabs ?? [];
+});
+
+/** Группы просматриваемой сессии. */
+export const viewedGroups = computed<TabGroup[]>(() => {
+  const snap = state.snapshot;
+  if (!snap) return [];
+  if (isViewingActive()) return snap.groups;
+  return viewedDetailsFor()?.groups ?? [];
+});
+
+/** Настройки вида просматриваемой сессии. */
+export const viewedView = computed<ViewConfig | null>(() => {
+  const snap = state.snapshot;
+  if (!snap) return null;
+  if (isViewingActive()) return snap.activeView;
+  return viewedDetailsFor()?.view ?? null;
+});
+
+export const pane = computed<PaneModel>(() => {
+  const snap = state.snapshot;
+  if (!snap) return EMPTY_MODEL;
+  return buildPaneModel(
+    {
+      tabs: viewedTabs.value,
+      groups: viewedGroups.value,
+      fields: snap.fields,
+      missingIds: isViewingActive() ? snap.missingIds : [],
+    },
+    state.search,
+    { pinnedCollapsed: viewedView.value?.pinnedCollapsed ?? false },
+  );
+});
 
 /** Активная сессия (сводка) или null. */
 export function activeSession(): SessionSummary | null {
   const snap = state.snapshot;
   if (!snap || !snap.activeSessionId) return null;
   return snap.sessions.find((s) => s.id === snap.activeSessionId) ?? null;
+}
+
+/** Просматриваемая сессия (сводка) или null. */
+export function viewedSession(): SessionSummary | null {
+  const snap = state.snapshot;
+  const id = currentViewedId();
+  if (!snap || !id) return null;
+  return snap.sessions.find((s) => s.id === id) ?? null;
 }
 
 export function totalDiff(): number {
@@ -189,20 +258,91 @@ let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let initStarted = false;
 let trashSeq = 0;
 
-function applySnapshot(snap: Snapshot): void {
-  state.snapshot = snap;
-  state.loadError = null;
+let viewedSeq = 0;
 
-  const ids = new Set(snap.tabs.map((tab) => tab.id));
+function pruneTransientState(): void {
+  const ids = new Set(viewedTabs.value.map((tab) => tab.id));
   for (const id of [...state.selected]) {
     if (!ids.has(id)) state.selected.delete(id);
   }
   if (state.anchorId !== null && !ids.has(state.anchorId)) state.anchorId = null;
   if (state.editingTabId !== null && !ids.has(state.editingTabId)) state.editingTabId = null;
-  if (state.editingGroupId !== null && !snap.groups.some((g) => g.id === state.editingGroupId)) {
+  if (
+    state.editingGroupId !== null &&
+    !viewedGroups.value.some((g) => g.id === state.editingGroupId)
+  ) {
     state.editingGroupId = null;
   }
+}
+
+function applySnapshot(snap: Snapshot): void {
+  state.snapshot = snap;
+  state.loadError = null;
+
+  if (
+    state.viewedSessionId === null ||
+    !snap.sessions.some((s) => s.id === state.viewedSessionId)
+  ) {
+    state.viewedSessionId = snap.activeSessionId;
+  }
+  if (state.viewedSessionId === snap.activeSessionId) {
+    viewedSeq += 1;
+    state.viewedDetails = null;
+    state.viewedLoading = false;
+    state.viewedError = null;
+  }
+  pruneTransientState();
   applyAppearance(snap.settings);
+}
+
+async function refreshViewedDetails(parentSeq?: number): Promise<void> {
+  const snap = state.snapshot;
+  const viewed = state.viewedSessionId;
+  if (!snap || !viewed || viewed === snap.activeSessionId) {
+    viewedSeq += 1;
+    state.viewedDetails = null;
+    state.viewedLoading = false;
+    state.viewedError = null;
+    pruneTransientState();
+    return;
+  }
+  const seq = (viewedSeq += 1);
+  state.viewedLoading = true;
+  state.viewedError = null;
+  try {
+    const details = await rpc.call<SessionDetails>('getSessionDetails', { sessionId: viewed });
+    if (seq !== viewedSeq || (parentSeq !== undefined && parentSeq !== refreshSeq)) return;
+    state.viewedDetails = details;
+  } catch (error) {
+    if (seq !== viewedSeq || (parentSeq !== undefined && parentSeq !== refreshSeq)) return;
+    state.viewedDetails = null;
+    state.viewedError = errorText(error);
+  } finally {
+    if (seq === viewedSeq) state.viewedLoading = false;
+  }
+  if (seq === viewedSeq && (parentSeq === undefined || parentSeq === refreshSeq)) {
+    pruneTransientState();
+  }
+}
+
+export async function reloadViewed(): Promise<void> {
+  await refreshViewedDetails();
+}
+
+/** Переключить только просматриваемую сессию (без смены активной и вкладок браузера). */
+export async function viewSession(sessionId: string): Promise<void> {
+  const snap = state.snapshot;
+  if (!snap) return;
+  if (!snap.sessions.some((s) => s.id === sessionId)) return;
+  if ((state.viewedSessionId ?? snap.activeSessionId) === sessionId) return;
+  state.viewedSessionId = sessionId;
+  state.viewedDetails = null;
+  state.selected = new Set<string>();
+  state.anchorId = null;
+  state.search = '';
+  state.editingTabId = null;
+  state.editingGroupId = null;
+  await refreshViewedDetails();
 }
 
 async function refreshSnapshot(): Promise<boolean> {
@@ -213,6 +353,9 @@ async function refreshSnapshot(): Promise<boolean> {
     applySnapshot(snap);
     // Список пакетов не входит в снимок: пока корзина открыта, обновляем его вместе со счётчиком.
     if (state.trashOpen) void loadTrash(true);
+    if (state.viewedSessionId !== snap.activeSessionId) {
+      await refreshViewedDetails(seq);
+    }
     return true;
   } catch (error) {
     if (seq !== refreshSeq) return true;
@@ -390,6 +533,8 @@ export async function runSwitch(
     state.search = '';
     state.editingTabId = null;
     state.editingGroupId = null;
+    state.viewedSessionId = result.sessionId;
+    state.viewedDetails = null;
     await refreshSnapshot();
     const session = state.snapshot?.sessions.find((s) => s.id === result.sessionId);
     const report = result.apply;
@@ -447,7 +592,7 @@ export function cancelRename(): void {
 export async function renameTab(id: string, title: string): Promise<void> {
   state.editingTabId = null;
   const trimmed = title.trim();
-  const tab = state.snapshot?.tabs.find((item) => item.id === id);
+  const tab = viewedTabs.value.find((item) => item.id === id);
   if (!trimmed) {
     toast('error', 'Название не может быть пустым.');
     return;
@@ -464,8 +609,10 @@ export async function renameTab(id: string, title: string): Promise<void> {
 
 export async function deleteTabs(ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return;
+  const sessionId = currentViewedId();
+  if (!sessionId) return;
   try {
-    await rpc.call('deleteTabs', { ids: [...ids] });
+    await rpc.call('deleteTabs', { ids: [...ids], sessionId });
     for (const id of ids) state.selected.delete(id);
     if (state.anchorId !== null && ids.includes(state.anchorId)) state.anchorId = null;
     await refreshSnapshot();
@@ -497,8 +644,10 @@ export async function activateRecord(id: string): Promise<void> {
 
 export async function moveTabs(request: MoveRequest): Promise<void> {
   if (request.ids.length === 0) return;
+  const sessionId = currentViewedId();
+  if (!sessionId) return;
   try {
-    const report = await rpc.call<MoveReport>('moveTabs', { request });
+    const report = await rpc.call<MoveReport>('moveTabs', { request, sessionId });
     await refreshSnapshot();
     if (report.reason) {
       toast('info', report.reason);
@@ -549,16 +698,16 @@ function legacyCopy(text: string): void {
 }
 
 export async function copyLinks(ids: readonly string[]): Promise<void> {
-  const snap = state.snapshot;
-  if (!snap || ids.length === 0) return;
+  if (!state.snapshot || ids.length === 0) return;
   const wanted = new Set(ids);
   const model = pane.value;
   const visibleSet = new Set(model.visibleIds);
+  const tabs = viewedTabs.value;
   const orderedIds = [
     ...model.visibleIds.filter((id) => wanted.has(id)),
-    ...snap.tabs.filter((tab) => wanted.has(tab.id) && !visibleSet.has(tab.id)).map((tab) => tab.id),
+    ...tabs.filter((tab) => wanted.has(tab.id) && !visibleSet.has(tab.id)).map((tab) => tab.id),
   ];
-  const byId = new Map(snap.tabs.map((tab) => [tab.id, tab]));
+  const byId = new Map(tabs.map((tab) => [tab.id, tab]));
   const urls = orderedIds
     .map((id) => byId.get(id)?.url ?? '')
     .filter((url) => url.trim().length > 0);
@@ -605,13 +754,13 @@ export async function renameGroup(groupId: string, name: string): Promise<void> 
     toast('error', 'Название группы не может быть пустым.');
     return;
   }
-  const group = state.snapshot?.groups.find((g) => g.id === groupId);
+  const group = viewedGroups.value.find((g) => g.id === groupId);
   if (group && group.name === trimmed) return;
   await updateGroup(groupId, { name: trimmed });
 }
 
 export function requestDeleteGroup(group: TabGroup): void {
-  const count = (state.snapshot?.tabs ?? []).filter((tab) => tab.groupId === group.id).length;
+  const count = viewedTabs.value.filter((tab) => tab.groupId === group.id).length;
   state.dialog = {
     kind: 'confirm',
     title: 'Удалить группу?',
@@ -707,8 +856,10 @@ export function closeDialog(): void {
 // ---------- Вид и настройки ----------
 
 export async function updateView(patch: Partial<ViewConfig>): Promise<void> {
+  const sessionId = currentViewedId();
+  if (!sessionId) return;
   try {
-    await rpc.call('updateView', { patch });
+    await rpc.call('updateView', { patch, sessionId });
     await refreshSnapshot();
   } catch (error) {
     toast('error', errorText(error));
@@ -716,13 +867,13 @@ export async function updateView(patch: Partial<ViewConfig>): Promise<void> {
 }
 
 export function setViewMode(mode: ViewConfig['mode']): void {
-  const view = state.snapshot?.activeView;
+  const view = viewedView.value;
   if (!view || view.mode === mode) return;
   void updateView({ mode });
 }
 
 export function togglePinnedCollapsed(): void {
-  const view = state.snapshot?.activeView;
+  const view = viewedView.value;
   if (!view) return;
   void updateView({ pinnedCollapsed: !view.pinnedCollapsed });
 }
@@ -878,6 +1029,8 @@ export async function confirmImport(): Promise<void> {
     state.search = '';
     state.editingTabId = null;
     state.editingGroupId = null;
+    state.viewedSessionId = null;
+    state.viewedDetails = null;
     await refreshSnapshot();
     toast('success', importDoneToast(report));
   } catch (error) {
@@ -921,9 +1074,8 @@ export function applyMarquee(ids: readonly string[], additive: boolean): void {
 
 /** Выделенные записи в порядке отображения панели. */
 export function selectedInOrder(): TabRecord[] {
-  const snap = state.snapshot;
-  if (!snap) return [];
-  const byId = new Map(snap.tabs.map((tab) => [tab.id, tab]));
+  if (!state.snapshot) return [];
+  const byId = new Map(viewedTabs.value.map((tab) => [tab.id, tab]));
   const out: TabRecord[] = [];
   for (const id of pane.value.visibleIds) {
     if (state.selected.has(id)) {

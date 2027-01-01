@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { sortByKey } from '../../core/order';
-import { state } from '../store';
+import { viewedGroups } from '../store';
 import * as store from '../store';
 import { t } from '../texts';
 
@@ -14,7 +14,7 @@ const emit = defineEmits<{
 }>();
 
 // Порядок групп — как в браузере и в списке групп: по sortKey.
-const groups = computed(() => sortByKey(state.snapshot?.groups ?? []));
+const groups = computed(() => sortByKey(viewedGroups.value));
 const disabled = computed(() => props.ids.length === 0);
 
 function toGroup(groupId: string): void {

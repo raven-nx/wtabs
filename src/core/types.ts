@@ -153,6 +153,14 @@ export interface SessionSummary extends Session {
   tabCount: number;
 }
 
+/** Состав произвольной сессии для просмотра/раскрытия (RPC `getSessionDetails`). */
+export interface SessionDetails {
+  session: Session;
+  groups: TabGroup[];
+  tabs: TabRecord[];
+  view: ViewConfig | null;
+}
+
 export interface LocalSettings {
   theme: 'light' | 'dark' | 'system';
   uiKit: 'flat' | 'contrast';

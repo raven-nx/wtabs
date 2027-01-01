@@ -85,7 +85,8 @@ Service Worker (entrypoints/background.ts → src/service)
 
 ## Основные потоки
 
-- **RPC:** UI → `rpc-client` → порт SW (`entrypoints/background.ts` → `WTabsService.handle`). Read-only `getSnapshot`/`getTrash`/`exportData` не рассылают `state-changed`; события — `state-changed` и `live-changed`. См. [docs/02 §2.3](02-architecture.md#23-service-worker-жизненный-цикл-rpc-очередь).
+- **RPC:** UI → `rpc-client` → порт SW (`entrypoints/background.ts` → `WTabsService.handle`). Read-only `getSnapshot`/`getTrash`/`getSessionDetails`/`exportData` не рассылают `state-changed`; события — `state-changed` и `live-changed`. См. [docs/02 §2.3](02-architecture.md#23-service-worker-жизненный-цикл-rpc-очередь).
+- **Просмотр сессий:** `viewedSessionId` — локальное состояние UI-стора (`src/ui/store.ts`); состав произвольной сессии — read-only `getSessionDetails`; мутации работают по явному `sessionId`/ID сущности для любой сессии без изменения runtime-привязок активной; активная переключается только `switchSession` («Сделать активной и применить»). См. [docs/02 §2.17.1](02-architecture.md#2171-просматриваемая-и-активная-сессии-m5-01--реализовано).
 - **Pull (capture):** чтение реальных вкладок/групп → `reconcile`/diff → `pullSession` → сохранение в БД; записи, отсутствующие в браузере, не удаляются. См. [docs/02 §2.6](02-architecture.md).
 - **Apply:** предпросмотр, опция «Добавить новые вкладки», `skipped` для неоткрывающихся URL, закрываемые вкладки — в корзину; идемпотентно, записи из БД не удаляет. См. [docs/02 §2.7](02-architecture.md).
 - **Переключение сессий:** режимы `ask` / `save-and-switch` / `switch-without-saving`. См. [docs/02 §2.8](02-architecture.md#28-переключение-сессий).

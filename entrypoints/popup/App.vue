@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import type { TabRecord } from '../../src/core/types';
 import { buildPaneModel, faviconHue, faviconLetter, prettyUrl } from '../../src/ui/derive';
 import { openAppPage } from '../../src/ui/navigation';
-import { activeSession, errorText, state, toast } from '../../src/ui/store';
+import { errorText, state, toast, viewedGroups, viewedTabs } from '../../src/ui/store';
 import * as store from '../../src/ui/store';
 import { t } from '../../src/ui/texts';
 import { APP_VERSION } from '../../src/shared/defaults';
@@ -12,15 +12,20 @@ const POPUP_MAX_RESULTS = 8;
 
 const failedFavicons = reactive(new Set<string>());
 const query = ref('');
-const pendingSwitchId = ref<string | null>(null);
 
 const snap = computed(() => state.snapshot);
-const session = computed(() => activeSession());
 const sessions = computed(() => state.snapshot?.sessions ?? []);
 const activeId = computed(() => state.snapshot?.activeSessionId ?? '');
+const viewedId = computed(() => store.currentViewedId() ?? '');
+const viewingActive = computed(() => store.isViewingActive());
+const viewedReady = computed(() => viewingActive.value || state.viewedDetails !== null);
 const liveCount = computed(() => state.snapshot?.live.length ?? 0);
-const sessionCount = computed(() => session.value?.tabCount ?? state.snapshot?.tabs.length ?? 0);
-const newLiveCount = computed(() => state.snapshot?.newLive.length ?? 0);
+const sessionCount = computed(
+  () => store.viewedSession()?.tabCount ?? viewedTabs.value.length,
+);
+const newLiveCount = computed(() =>
+  viewingActive.value ? (state.snapshot?.newLive.length ?? 0) : 0,
+);
 const diffCount = computed(() => store.totalDiff());
 const busy = computed(() => state.busy !== null);
 
@@ -33,20 +38,27 @@ const applyDisabled = computed(
   () =>
     busy.value ||
     diffCount.value === 0 ||
-    !state.snapshot?.activeSessionId ||
-    pendingSwitchId.value !== null,
+    !state.snapshot?.activeSessionId,
 );
 const applyTitle = computed(() => (diffCount.value > 0 ? t.applyTitle : t.allMatchTitle));
 
-const pendingTarget = computed(
-  () => sessions.value.find((item) => item.id === pendingSwitchId.value) ?? null,
-);
-
 // В попапе закреплённые всегда показываются: это быстрый список всех вкладок,
 // а не панель сессии со сворачиваемой секцией.
-const model = computed(() => (snap.value ? buildPaneModel(snap.value, query.value) : null));
+const model = computed(() =>
+  snap.value
+    ? buildPaneModel(
+        {
+          tabs: viewedTabs.value,
+          groups: viewedGroups.value,
+          fields: snap.value.fields,
+          missingIds: [],
+        },
+        query.value,
+      )
+    : null,
+);
 const tabsById = computed(
-  () => new Map((state.snapshot?.tabs ?? []).map((tab) => [tab.id, tab] as const)),
+  () => new Map(viewedTabs.value.map((tab) => [tab.id, tab] as const)),
 );
 const results = computed<TabRecord[]>(() => {
   const m = model.value;
@@ -82,7 +94,6 @@ async function openApp(): Promise<void> {
 
 function onCapture(): void {
   if (busy.value) return;
-  pendingSwitchId.value = null;
   void store.capture();
 }
 
@@ -94,36 +105,24 @@ function onApply(): void {
     void openApp();
     return;
   }
-  pendingSwitchId.value = null;
   void store.runApply(false);
 }
 
 function onRecordClick(tab: TabRecord): void {
-  void store.openRecord(tab.id);
+  void store.activateRecord(tab.id);
 }
 
-// ---------- Переключение сессии ----------
+// ---------- Просматриваемая сессия (только попап) ----------
 
 function onSessionSelect(event: Event): void {
   const select = event.target as HTMLSelectElement;
   const targetId = select.value;
-  const current = activeId.value;
-  // Возвращаем визуальное значение: активная сессия сменится только после подтверждения.
-  select.value = current;
-  if (!targetId || targetId === current || busy.value) return;
-  const mode = state.snapshot?.settings.sessionSwitchMode ?? 'ask';
-  if (mode === 'ask') {
-    pendingSwitchId.value = targetId;
+  if (!targetId || busy.value) {
+    select.value = viewedId.value;
     return;
   }
-  void store.runSwitch(targetId, mode === 'save-and-switch');
-}
-
-function confirmPendingSwitch(save: boolean): void {
-  const targetId = pendingSwitchId.value;
-  if (!targetId) return;
-  pendingSwitchId.value = null;
-  void store.runSwitch(targetId, save);
+  // Выбор в попапе меняет только просматриваемую сессию, активная остаётся прежней.
+  void store.viewSession(targetId);
 }
 
 onMounted(() => {
@@ -142,13 +141,15 @@ onMounted(() => {
       <select
         v-if="sessions.length > 0"
         class="wt-select pop-session"
-        :value="activeId"
+        :value="viewedId"
         :aria-label="t.sessionSelectAria"
         :title="t.sessionSelectAria"
         :disabled="busy"
         @change="onSessionSelect"
       >
-        <option v-for="item in sessions" :key="item.id" :value="item.id">{{ item.name }}</option>
+        <option v-for="item in sessions" :key="item.id" :value="item.id">
+          {{ item.name }}{{ item.id === activeId ? ` — ${t.activeBadge}` : '' }}
+        </option>
       </select>
     </header>
 
@@ -174,31 +175,6 @@ onMounted(() => {
         </div>
         <div v-if="newLiveCount > 0" class="pop-warn">
           ⚠ {{ t.popupNewLive }}: {{ newLiveCount }}
-        </div>
-      </div>
-
-      <div v-if="pendingTarget" class="pop-switch">
-        <div class="pop-switch-title">{{ t.popupSwitchTo }} «{{ pendingTarget.name }}»?</div>
-        <div class="pop-switch-actions">
-          <button
-            type="button"
-            class="wt-btn wt-btn-sm wt-btn-primary"
-            :disabled="busy"
-            @click="confirmPendingSwitch(true)"
-          >
-            {{ t.popupSwitchSave }}
-          </button>
-          <button
-            type="button"
-            class="wt-btn wt-btn-sm wt-btn-danger-outline"
-            :disabled="busy"
-            @click="confirmPendingSwitch(false)"
-          >
-            {{ t.popupSwitchNoSave }}
-          </button>
-          <button type="button" class="wt-btn wt-btn-sm" @click="pendingSwitchId = null">
-            {{ t.cancel }}
-          </button>
         </div>
       </div>
 
@@ -251,8 +227,17 @@ onMounted(() => {
       </div>
 
       <div class="pop-list" role="list">
+        <div v-if="!viewingActive && !viewedReady" class="pop-empty wt-muted">
+          <template v-if="state.viewedError">
+            {{ t.viewedLoadError }}: {{ state.viewedError }}
+            <button type="button" class="wt-btn wt-btn-sm" @click="store.reloadViewed()">
+              {{ t.retry }}
+            </button>
+          </template>
+          <template v-else>{{ t.loading }}</template>
+        </div>
         <button
-          v-for="tab in results"
+          v-for="tab in viewedReady ? results : []"
           :key="tab.id"
           type="button"
           class="pop-item"
@@ -279,8 +264,8 @@ onMounted(() => {
           </span>
         </button>
 
-        <div v-if="results.length === 0" class="pop-empty wt-muted">{{ emptyText }}</div>
-        <div v-else-if="hasMore" class="pop-more wt-muted">{{ t.popupMoreRecords }}</div>
+        <div v-if="viewedReady && results.length === 0" class="pop-empty wt-muted">{{ emptyText }}</div>
+        <div v-else-if="viewedReady && hasMore" class="pop-more wt-muted">{{ t.popupMoreRecords }}</div>
       </div>
     </template>
 
@@ -405,32 +390,6 @@ onMounted(() => {
 .pop-warn {
   color: var(--wt-warn);
   font-weight: 500;
-}
-
-/* ---------- Переключение сессии ---------- */
-
-.pop-switch {
-  display: flex;
-  flex-direction: column;
-  gap: var(--wt-sp-3);
-  flex: none;
-  margin: 0 var(--wt-sp-5) var(--wt-sp-4);
-  padding: var(--wt-sp-4);
-  background: var(--wt-warn-soft);
-  border: 1px solid var(--wt-border);
-  border-radius: var(--wt-radius);
-  font-size: var(--wt-font-size-sm);
-}
-
-.pop-switch-title {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.pop-switch-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--wt-sp-3);
 }
 
 /* ---------- Действия ---------- */

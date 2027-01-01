@@ -6,9 +6,14 @@ import {
 } from '../src/service/rpc';
 
 describe('rpc: read-only методы не вызывают state-changed', () => {
-  it('getSnapshot, getTrash и exportData — read-only', () => {
-    expect([...READ_ONLY_RPC_METHODS]).toEqual(['getSnapshot', 'getTrash', 'exportData']);
-    for (const method of ['getSnapshot', 'getTrash', 'exportData']) {
+  it('getSnapshot, getTrash, getSessionDetails и exportData — read-only', () => {
+    expect([...READ_ONLY_RPC_METHODS]).toEqual([
+      'getSnapshot',
+      'getTrash',
+      'getSessionDetails',
+      'exportData',
+    ]);
+    for (const method of ['getSnapshot', 'getTrash', 'getSessionDetails', 'exportData']) {
       expect(isReadOnlyRpcMethod(method)).toBe(true);
       expect(shouldBroadcastStateChanged(method)).toBe(false);
     }

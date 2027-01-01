@@ -11,6 +11,7 @@ const sessions = computed(() => state.snapshot?.sessions ?? []);
 const collapsed = computed(() => state.sidebarCollapsed);
 const tabsDisplay = computed(() => state.snapshot?.settings.sessionDisplay === 'tabs');
 const activeId = computed(() => state.snapshot?.activeSessionId ?? null);
+const viewedId = computed(() => store.currentViewedId());
 const diffCount = computed(() => store.totalDiff());
 
 const creating = ref(false);
@@ -73,12 +74,18 @@ function sessionTitle(session: SessionSummary): string {
       text += `. ${t.activeSessionMark}`;
     }
   }
+  if (session.id === viewedId.value && session.id !== activeId.value) {
+    text += `. ${t.viewedSessionMark}`;
+  }
   return text;
 }
 
 function onSessionClick(session: SessionSummary): void {
   if (editingId.value === session.id) return;
-  if (state.busy !== null) return;
+  void store.viewSession(session.id);
+}
+
+function makeActive(session: SessionSummary): void {
   store.requestSwitchSession(session.id);
 }
 
@@ -145,7 +152,11 @@ async function commitEdit(session: SessionSummary): Promise<void> {
         :key="session.id"
         class="session"
         role="listitem"
-        :class="{ 'is-active': session.id === activeId, 'is-editing': editingId === session.id }"
+        :class="{
+          'is-active': session.id === activeId,
+          'is-viewed': session.id === viewedId,
+          'is-editing': editingId === session.id,
+        }"
         :title="sessionTitle(session)"
         tabindex="0"
         @click="onSessionClick(session)"
@@ -172,11 +183,32 @@ async function commitEdit(session: SessionSummary): Promise<void> {
         <template v-else>
           <span class="session-name">{{ session.name }}</span>
           <span
+            v-if="session.id === activeId"
+            class="session-badge session-badge-active"
+            :title="t.activeSessionMark"
+          >{{ t.activeBadge }}</span>
+          <span
+            v-if="session.id === viewedId && session.id !== activeId"
+            class="session-badge session-badge-viewed"
+            :title="t.viewedSessionMark"
+          >{{ t.viewedBadge }}</span>
+          <span
             v-if="session.id === activeId && diffCount > 0"
             class="session-dot"
             :title="`${t.diffTooltipPrefix}: ${diffCount}`"
           ></span>
           <span class="session-count wt-muted">{{ session.tabCount }}</span>
+          <button
+            v-if="session.id !== activeId"
+            type="button"
+            class="wt-icon-btn session-make-active"
+            :title="t.makeActiveHint"
+            :aria-label="t.makeActive"
+            :disabled="state.busy !== null"
+            @click.stop="makeActive(session)"
+          >
+            ⇥
+          </button>
           <button
             type="button"
             class="wt-icon-btn session-edit"
@@ -314,6 +346,11 @@ async function commitEdit(session: SessionSummary): Promise<void> {
   border-left-color: var(--wt-accent);
 }
 
+.session.is-viewed:not(.is-active) {
+  background: var(--wt-surface-2);
+  box-shadow: inset 0 0 0 1px var(--wt-accent);
+}
+
 .sidebar.is-tabs .session {
   border-left: 0;
   border-bottom: 2px solid transparent;
@@ -322,6 +359,11 @@ async function commitEdit(session: SessionSummary): Promise<void> {
 
 .sidebar.is-tabs .session.is-active {
   border-bottom-color: var(--wt-accent);
+}
+
+.sidebar.is-tabs .session.is-viewed:not(.is-active) {
+  border-bottom-color: var(--wt-accent);
+  box-shadow: none;
 }
 
 .session-name {
@@ -334,6 +376,29 @@ async function commitEdit(session: SessionSummary): Promise<void> {
 
 .session.is-active .session-name {
   font-weight: 600;
+  color: var(--wt-accent);
+}
+
+.session.is-viewed:not(.is-active) .session-name {
+  font-weight: 600;
+}
+
+.session-badge {
+  flex: none;
+  padding: 0 var(--wt-sp-2);
+  border-radius: var(--wt-radius-sm);
+  font-size: var(--wt-font-size-xs);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.session-badge-active {
+  background: var(--wt-accent);
+  color: var(--wt-accent-text);
+}
+
+.session-badge-viewed {
+  border: 1px solid var(--wt-accent);
   color: var(--wt-accent);
 }
 
@@ -350,7 +415,8 @@ async function commitEdit(session: SessionSummary): Promise<void> {
   background: var(--wt-warn);
 }
 
-.session-edit {
+.session-edit,
+.session-make-active {
   width: var(--wt-row-action);
   height: var(--wt-row-action);
   font-size: var(--wt-font-size-sm);
@@ -358,8 +424,15 @@ async function commitEdit(session: SessionSummary): Promise<void> {
 }
 
 .session:hover .session-edit,
-.session-edit:focus-visible {
+.session:hover .session-make-active,
+.session-edit:focus-visible,
+.session-make-active:focus-visible {
   opacity: 1;
+}
+
+.session-make-active:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 .sidebar.is-collapsed .session {
@@ -373,6 +446,11 @@ async function commitEdit(session: SessionSummary): Promise<void> {
 
 .sidebar.is-collapsed .session.is-active {
   border-bottom-color: var(--wt-accent);
+}
+
+.sidebar.is-collapsed .session.is-viewed:not(.is-active) {
+  border-bottom-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--wt-accent);
 }
 
 .session-initial {

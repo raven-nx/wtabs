@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import type { MoveDirection, MovePosition } from '../../core/move';
 import type { TabGroup, TabRecord } from '../../core/types';
-import { pane, state } from '../store';
+import { pane, state, viewedGroups, viewedTabs } from '../store';
 import * as store from '../store';
 import { t } from '../texts';
 
@@ -17,13 +17,12 @@ const emit = defineEmits<{
 }>();
 
 const disabled = computed(() => props.ids.length === 0);
-const snap = computed(() => state.snapshot);
 const tabsById = computed(
-  () => new Map((snap.value?.tabs ?? []).map((tab) => [tab.id, tab] as const)),
+  () => new Map(viewedTabs.value.map((tab) => [tab.id, tab] as const)),
 );
 
 const referenceTab = computed<TabRecord | null>(() => {
-  if (!snap.value) return null;
+  if (!state.snapshot) return null;
   if (props.contextTabId) {
     const tab = tabsById.value.get(props.contextTabId);
     if (tab) return tab;
@@ -44,7 +43,7 @@ const referenceTab = computed<TabRecord | null>(() => {
 const currentGroup = computed<TabGroup | null>(() => {
   const tab = referenceTab.value;
   if (!tab || tab.pinned || !tab.groupId) return null;
-  return snap.value?.groups.find((group) => group.id === tab.groupId) ?? null;
+  return viewedGroups.value.find((group) => group.id === tab.groupId) ?? null;
 });
 
 const sameGroupIds = computed(() => {

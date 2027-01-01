@@ -46,25 +46,30 @@ const contextMenuData = computed(() => {
   const menu = contextMenu.value;
   if (!menu) return null;
   const snap = state.snapshot;
-  const tab = snap?.tabs.find((item) => item.id === menu.tabId);
+  const tab = store.viewedTabs.value.find((item) => item.id === menu.tabId);
   if (!tab) return null;
   return {
     x: menu.x,
     y: menu.y,
     tab,
     ids: menu.ids,
-    missing: snap?.missingIds.includes(tab.id) ?? false,
+    missing: store.isViewingActive() && (snap?.missingIds.includes(tab.id) ?? false),
   };
 });
 
 const model = computed(() => pane.value);
-const active = computed(() => store.activeSession());
-const isExpanded = computed(() => state.snapshot?.activeView?.mode === 'expanded');
-const urlDisplay = computed(() => state.snapshot?.activeView?.urlDisplay ?? 'under-title');
+const viewed = computed(() => store.viewedSession());
+const viewingActive = computed(() => store.isViewingActive());
+const viewedReady = computed(() => viewingActive.value || state.viewedDetails !== null);
+const currentView = computed(() => store.viewedView.value);
+const isExpanded = computed(() => currentView.value?.mode === 'expanded');
+const urlDisplay = computed(() => currentView.value?.urlDisplay ?? 'under-title');
 const columns = computed<ColumnDef[]>(() =>
-  buildColumns(state.snapshot?.activeView ?? null, state.snapshot?.fields ?? []),
+  buildColumns(currentView.value, state.snapshot?.fields ?? []),
 );
-const newLiveCount = computed(() => state.snapshot?.newLive.length ?? 0);
+const newLiveCount = computed(() =>
+  viewingActive.value ? (state.snapshot?.newLive.length ?? 0) : 0,
+);
 const countLabel = computed(() =>
   model.value.hasQuery ? foundLabel(model.value.shown, model.value.total) : recordsCount(model.value.total),
 );
@@ -85,10 +90,9 @@ const marqueeStyle = computed(() => {
 
 // ---------- Выделение и массовые действия ----------
 
-const selectedTabs = computed<TabRecord[]>(() => {
-  const tabs = state.snapshot?.tabs ?? [];
-  return tabs.filter((tab) => state.selected.has(tab.id));
-});
+const selectedTabs = computed<TabRecord[]>(() =>
+  store.viewedTabs.value.filter((tab) => state.selected.has(tab.id)),
+);
 const selectedIds = computed(() => selectedTabs.value.map((tab) => tab.id));
 const allFavorite = computed(() => selectedTabs.value.length > 0 && selectedTabs.value.every((tab) => tab.favorite));
 const allRead = computed(() => selectedTabs.value.length > 0 && selectedTabs.value.every((tab) => tab.read));
@@ -185,7 +189,7 @@ const dropTarget = ref<DropTarget | null>(null);
 let dragBlocked = false;
 
 function tabPinned(id: string): boolean {
-  return state.snapshot?.tabs.find((tab) => tab.id === id)?.pinned ?? false;
+  return store.viewedTabs.value.find((tab) => tab.id === id)?.pinned ?? false;
 }
 
 const dropTargetValid = computed(() => {
@@ -541,7 +545,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 function currentTargetTab(): TabRecord | null {
   if (selectedTabs.value.length === 1) return selectedTabs.value[0]!;
   if (state.anchorId !== null) {
-    return state.snapshot?.tabs.find((tab) => tab.id === state.anchorId) ?? null;
+    return store.viewedTabs.value.find((tab) => tab.id === state.anchorId) ?? null;
   }
   return null;
 }
@@ -577,7 +581,7 @@ function onPaneKeydown(event: KeyboardEvent): void {
     if (!tab) return;
     event.preventDefault();
     event.stopPropagation();
-    void store.openRecord(tab.id);
+    void store.activateRecord(tab.id);
     return;
   }
   if (event.key === 'F2') {
@@ -594,7 +598,15 @@ function onPaneKeydown(event: KeyboardEvent): void {
   <section ref="paneEl" class="pane" tabindex="0" :aria-label="t.brand" @keydown="onPaneKeydown">
     <header class="pane-head">
       <div class="pane-title">
-        <span class="pane-name">{{ active?.name ?? '—' }}</span>
+        <span class="pane-name">{{ viewed?.name ?? '—' }}</span>
+        <span
+          v-if="viewingActive"
+          class="pane-badge pane-badge-active"
+          :title="t.activeSessionMark"
+        >{{ t.activeBadge }}</span>
+        <span v-else class="pane-badge pane-badge-viewed" :title="t.viewedSessionMark">
+          {{ t.viewedBadge }}
+        </span>
         <span class="pane-count wt-muted">{{ countLabel }}</span>
       </div>
       <div class="wt-spacer"></div>
@@ -647,14 +659,27 @@ function onPaneKeydown(event: KeyboardEvent): void {
       </div>
     </header>
 
-    <div v-if="newLiveCount > 0" class="banner">
+    <div v-if="!viewingActive && !viewedReady" class="pane-state wt-muted">
+      <template v-if="state.viewedError">
+        <div class="pane-state-title">{{ t.viewedLoadError }}: {{ state.viewedError }}</div>
+        <button type="button" class="wt-btn wt-btn-sm" @click="store.reloadViewed()">
+          {{ t.retry }}
+        </button>
+      </template>
+      <template v-else>
+        <span class="state-spinner" aria-hidden="true">↻</span>
+        <span>{{ t.loading }}</span>
+      </template>
+    </div>
+
+    <div v-if="viewedReady && newLiveCount > 0" class="banner">
       <span class="banner-text">{{ newLiveLabel(newLiveCount) }}</span>
       <button type="button" class="wt-btn wt-btn-sm" :disabled="state.busy !== null" @click="store.capture()">
         ↻ {{ t.capture }}
       </button>
     </div>
 
-    <div v-if="selectedTabs.length > 0" class="sel-toolbar">
+    <div v-if="viewedReady && selectedTabs.length > 0" class="sel-toolbar">
       <span class="sel-count">{{ selectedLabel(selectedTabs.length) }}</span>
       <div class="sel-actions">
         <button
@@ -738,6 +763,7 @@ function onPaneKeydown(event: KeyboardEvent): void {
     </div>
 
     <div
+      v-if="viewedReady"
       ref="listEl"
       class="list"
       @mousedown="onListMouseDown"
@@ -1059,7 +1085,13 @@ function onPaneKeydown(event: KeyboardEvent): void {
         <template v-else>
           <div class="empty-title">{{ t.emptySessionTitle }}</div>
           <div class="empty-hint wt-muted">{{ t.emptySessionHint }}</div>
-          <button type="button" class="wt-btn wt-btn-primary" :disabled="state.busy !== null" @click="store.capture()">
+          <button
+            v-if="viewingActive"
+            type="button"
+            class="wt-btn wt-btn-primary"
+            :disabled="state.busy !== null"
+            @click="store.capture()"
+          >
             ↻ {{ t.capture }}
           </button>
         </template>
@@ -1121,9 +1153,58 @@ function onPaneKeydown(event: KeyboardEvent): void {
   text-overflow: ellipsis;
 }
 
+.pane-badge {
+  flex: none;
+  padding: 0 var(--wt-sp-2);
+  border-radius: var(--wt-radius-sm);
+  font-size: var(--wt-font-size-xs);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.pane-badge-active {
+  background: var(--wt-accent);
+  color: var(--wt-accent-text);
+}
+
+.pane-badge-viewed {
+  border: 1px solid var(--wt-accent);
+  color: var(--wt-accent);
+}
+
 .pane-count {
   font-size: var(--wt-font-size-sm);
   white-space: nowrap;
+}
+
+.pane-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--wt-sp-4);
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--wt-sp-7) var(--wt-sp-5);
+  font-size: var(--wt-font-size-sm);
+  text-align: center;
+}
+
+.pane-state-title {
+  color: var(--wt-text);
+  font-weight: 600;
+}
+
+.state-spinner {
+  display: inline-block;
+  font-size: var(--wt-font-size-xl);
+  animation: pane-spin 0.9s linear infinite;
+}
+
+@keyframes pane-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .quick-select {

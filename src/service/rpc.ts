@@ -62,7 +62,12 @@ export type RpcMessage = RpcRequest | RpcResponse | RpcEvent;
  * `getTrash` при открытой корзине вызывает новый `getTrash`).
  * Список должен совпадать с read-only ветками `WTabsService.dispatch`.
  */
-export const READ_ONLY_RPC_METHODS = ['getSnapshot', 'getTrash', 'exportData'] as const;
+export const READ_ONLY_RPC_METHODS = [
+  'getSnapshot',
+  'getTrash',
+  'getSessionDetails',
+  'exportData',
+] as const;
 
 export type ReadOnlyRpcMethod = (typeof READ_ONLY_RPC_METHODS)[number];
 

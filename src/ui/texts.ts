@@ -78,12 +78,12 @@ export const t = {
   allMatch: 'Всё совпадает',
   allMatchTitle: 'База активной сессии совпадает с вкладками браузера',
   searchPlaceholder: 'Поиск по названию, ссылке, группе…',
-  searchAria: 'Поиск по записям активной сессии',
+  searchAria: 'Поиск по записям просматриваемой сессии',
   clearSearch: 'Очистить поиск',
   settings: 'Настройки',
   trash: 'Корзина',
   themeButton: 'Переключить тему',
-  sessionSelectAria: 'Активная сессия',
+  sessionSelectAria: 'Просматриваемая сессия',
   noSessions: 'Сессий нет',
   rename: 'Переименовать',
   noActiveSession: 'Нет активной сессии',
@@ -105,6 +105,12 @@ export const t = {
   collapseSidebar: 'Свернуть панель сессий',
   expandSidebar: 'Развернуть панель сессий',
   activeSessionMark: 'Активная сессия',
+  viewedSessionMark: 'Просматриваемая сессия',
+  activeBadge: 'активна',
+  viewedBadge: 'просмотр',
+  makeActive: 'Сделать активной и применить',
+  makeActiveHint: 'Сделать сессию активной и применить её вкладки к браузеру',
+  viewedLoadError: 'Не удалось загрузить сессию',
   diffTooltipPrefix: 'Расхождения с браузером',
 
   // Панель базы
@@ -279,13 +285,10 @@ export const t = {
   popupOpenApp: 'Открыть WTabs',
   popupOpenAppHint: 'Открыть полную страницу WTabs',
   popupSearchPlaceholder: 'Поиск по сессии…',
-  popupSearchAria: 'Поиск по записям активной сессии',
+  popupSearchAria: 'Поиск по записям выбранной сессии',
   popupNothingFound: 'Ничего не найдено',
   popupSessionEmpty: 'В сессии пока нет записей',
   popupMoreRecords: 'Показаны первые записи. Уточните запрос или откройте WTabs.',
-  popupSwitchTo: 'Переключиться на',
-  popupSwitchSave: 'Сохранить и переключиться',
-  popupSwitchNoSave: 'Без сохранения',
 
   // Служебные сообщения
   loading: 'Загрузка…',
@@ -340,7 +343,13 @@ export function openHintWithKey(): string {
 }
 
 export function titleTooltip(): string {
-  return 'Двойной клик — переименовать, Enter — открыть в браузере';
+  return 'Двойной клик — переименовать, Enter — открыть или переключиться на вкладку';
+}
+
+/** Подсказка в рабочей области при просмотре неактивной сессии (FR-NAV-2). */
+export function viewingInactiveNotice(viewedName: string, activeName: string | null): string {
+  const activePart = activeName ? ` «${activeName}»` : '';
+  return `Просматривается сессия «${viewedName}». «Считать из браузера», diff и «Применить» относятся к активной сессии${activePart}.`;
 }
 
 /** Части описания расхождений между базой и браузером (для диалога переключения). */

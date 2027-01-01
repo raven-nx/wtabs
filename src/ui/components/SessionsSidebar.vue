@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue';
-import type { SessionSummary } from '../../core/types';
+import { computed, nextTick, ref, watch } from 'vue';
+import type { SessionSummary, SessionDetails, TabRecord } from '../../core/types';
 import { state } from '../store';
 import * as store from '../store';
+import { rpc, RpcCallError } from '../rpc-client';
 import { diffParts, recordsCount, t } from '../texts';
 
 const sidebarEl = ref<HTMLElement | null>(null);
@@ -18,6 +19,59 @@ const creating = ref(false);
 const newName = ref('');
 const editingId = ref<string | null>(null);
 const editName = ref('');
+
+const expanded = ref<Set<string>>(new Set());
+const detailsById = ref<Record<string, SessionDetails | null>>({});
+const loading = ref<Set<string>>(new Set());
+
+function isExpanded(sessionId: string): boolean {
+  return expanded.value.has(sessionId);
+}
+
+function isLoading(sessionId: string): boolean {
+  return loading.value.has(sessionId);
+}
+
+async function ensureDetails(sessionId: string, force = false): Promise<SessionDetails> {
+  const existing = detailsById.value[sessionId];
+  if (!force && existing) return existing;
+  loading.value.add(sessionId);
+  try {
+    const details = await rpc.call<SessionDetails>('getSessionDetails', { sessionId });
+    detailsById.value[sessionId] = details;
+    return details;
+  } catch (error) {
+    detailsById.value[sessionId] = null;
+    throw error;
+  } finally {
+    loading.value.delete(sessionId);
+  }
+}
+
+async function toggleExpanded(session: SessionSummary): Promise<void> {
+  if (isExpanded(session.id)) {
+    expanded.value.delete(session.id);
+    return;
+  }
+  expanded.value.add(session.id);
+  try {
+    await ensureDetails(session.id);
+  } catch (error) {
+    expanded.value.delete(session.id);
+    console.error('M5-02: не удалось загрузить состав сессии', error);
+  }
+}
+
+watch(
+  () => state.snapshot,
+  () => {
+    for (const sessionId of expanded.value) {
+      void ensureDetails(sessionId, true).catch(() => {
+        // Ошибку показывает подсказка загрузки; повтор попытается при следующем изменении состояния.
+      });
+    }
+  },
+);
 
 function focusInput(selector: string): void {
   void nextTick(() => {
@@ -96,6 +150,27 @@ function beginEdit(session: SessionSummary): void {
   focusInput('input.side-input');
 }
 
+function onSessionDblClick(session: SessionSummary): void {
+  if (collapsed.value || editingId.value === session.id) return;
+  void toggleExpanded(session);
+}
+
+function treeDetails(sessionId: string): SessionDetails | null {
+  return detailsById.value[sessionId] ?? null;
+}
+
+function pinnedTabs(sessionId: string): TabRecord[] {
+  return (treeDetails(sessionId)?.tabs ?? []).filter((tab) => tab.pinned);
+}
+
+function groupTabs(sessionId: string, groupId: string): TabRecord[] {
+  return (treeDetails(sessionId)?.tabs ?? []).filter((tab) => tab.groupId === groupId);
+}
+
+function ungroupedTabs(sessionId: string): TabRecord[] {
+  return (treeDetails(sessionId)?.tabs ?? []).filter((tab) => tab.groupId === null && !tab.pinned);
+}
+
 function cancelEdit(): void {
   editingId.value = null;
 }
@@ -156,10 +231,12 @@ async function commitEdit(session: SessionSummary): Promise<void> {
           'is-active': session.id === activeId,
           'is-viewed': session.id === viewedId,
           'is-editing': editingId === session.id,
+          'is-expanded': isExpanded(session.id),
         }"
         :title="sessionTitle(session)"
         tabindex="0"
         @click="onSessionClick(session)"
+        @dblclick.prevent="onSessionDblClick(session)"
         @keydown.enter.prevent="onSessionClick(session)"
         @keydown.space.prevent="onSessionClick(session)"
       >
@@ -181,6 +258,17 @@ async function commitEdit(session: SessionSummary): Promise<void> {
           />
         </template>
         <template v-else>
+          <button
+            type="button"
+            class="wt-icon-btn session-chevron"
+            :aria-expanded="isExpanded(session.id)"
+            :aria-label="isExpanded(session.id) ? t.collapseSession : t.expandSession"
+            :title="isExpanded(session.id) ? t.collapseSession : t.expandSession"
+            :disabled="state.busy !== null"
+            @click.stop="toggleExpanded(session)"
+          >
+            <span :class="{ 'is-open': isExpanded(session.id) }">{{ isExpanded(session.id) ? '▾' : '▸' }}</span>
+          </button>
           <span class="session-name">{{ session.name }}</span>
           <span
             v-if="session.id === activeId"
@@ -219,6 +307,71 @@ async function commitEdit(session: SessionSummary): Promise<void> {
             ✎
           </button>
         </template>
+
+        <ul
+          v-if="!collapsed && editingId !== session.id && isExpanded(session.id) && !tabsDisplay"
+          class="session-tree"
+          role="group"
+          :aria-label="t.sessionTree"
+        >
+          <li v-if="treeDetails(session.id)" class="tree-loading">
+            <span class="wt-muted">{{ t.loading }}</span>
+          </li>
+          <li v-if="treeDetails(session.id) === null && loading.has(session.id)" class="tree-loading">
+            <span class="wt-muted">{{ t.loading }}</span>
+          </li>
+          <template v-if="treeDetails(session.id)">
+            <li v-for="tab in pinnedTabs(session.id)" :key="`p-${tab.id}`" class="tree-row">
+              <button
+                type="button"
+                class="tree-link"
+                :title="tab.url"
+                @click.stop="store.openRecord(tab.id)"
+              >
+                <span class="tree-pin"></span>
+                <span class="tree-name">{{ tab.title }}</span>
+                <span class="tree-count wt-muted">{{ tab.url }}</span>
+              </button>
+            </li>
+            <li
+              v-for="group in (treeDetails(session.id)?.groups ?? [])"
+              :key="`g-${group.id}`"
+              class="tree-group"
+            >
+              <div class="tree-group-head">
+                <span class="tree-group-name">{{ group.name }}</span>
+                <span class="tree-count wt-muted">{{ groupTabs(session.id, group.id).length }}</span>
+              </div>
+              <button
+                v-for="tab in groupTabs(session.id, group.id)"
+                :key="tab.id"
+                type="button"
+                class="tree-link"
+                :title="tab.url"
+                @click.stop="store.openRecord(tab.id)"
+              >
+                <span class="tree-name">{{ tab.title }}</span>
+              </button>
+            </li>
+            <li
+              v-for="tab in ungroupedTabs(session.id)"
+              :key="`u-${tab.id}`"
+              class="tree-row"
+            >
+              <button
+                type="button"
+                class="tree-link"
+                :title="tab.url"
+                @click.stop="store.openRecord(tab.id)"
+              >
+                <span class="tree-name">{{ tab.title }}</span>
+              </button>
+            </li>
+            <li v-if="!treeDetails(session.id)?.groups.length && !pinnedTabs(session.id).length && !ungroupedTabs(session.id).length" class="wt-muted tree-empty">
+              {{ t.sessionEmpty }}
+            </li>
+          </template>
+        </ul>
       </div>
       <div v-if="sessions.length === 0 && !collapsed" class="side-empty wt-muted">{{ t.noSessions }}</div>
     </div>
@@ -495,6 +648,116 @@ async function commitEdit(session: SessionSummary): Promise<void> {
   width: 100%;
   color: var(--wt-muted);
   overflow: hidden;
+}
+
+.session-chevron {
+  width: var(--wt-row-action);
+  height: var(--wt-row-action);
+  padding: 0;
+  font-size: 10px;
+  color: var(--wt-muted);
+  opacity: 1;
+}
+
+.session-chevron .is-open {
+  transform: rotate(90deg);
+}
+
+.session.is-expanded {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--wt-surface);
+}
+
+.sidebar.is-tabs .session.is-expanded,
+.sidebar.is-collapsed .session.is-expanded {
+  position: static;
+}
+
+.session-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0 0 var(--wt-sp-2);
+  padding: 0 0 0 var(--wt-sp-6);
+  list-style: none;
+  border-left: 1px solid var(--wt-border);
+}
+
+.tree-loading,
+.tree-empty {
+  padding: var(--wt-sp-1) var(--wt-sp-2);
+  font-size: var(--wt-font-size-xs);
+}
+
+.tree-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.tree-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--wt-sp-2);
+  padding: var(--wt-sp-1) var(--wt-sp-2);
+  font-size: var(--wt-font-size-xs);
+  font-weight: 600;
+}
+
+.tree-link {
+  display: flex;
+  align-items: baseline;
+  gap: var(--wt-sp-2);
+  width: 100%;
+  padding: 2px var(--wt-sp-2);
+  border: 0;
+  border-radius: var(--wt-radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--wt-font-size-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.tree-link:hover {
+  background: var(--wt-hover);
+}
+
+.tree-link:focus-visible {
+  outline: 1px solid var(--wt-accent);
+  outline-offset: -1px;
+}
+
+.tree-pin {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--wt-accent);
+}
+
+.tree-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-count {
+  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 60%;
+}
+
+.sidebar.is-collapsed .session-tree {
+  display: none;
 }
 
 .sidebar.is-collapsed .side-toggle {

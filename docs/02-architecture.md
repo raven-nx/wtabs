@@ -427,7 +427,7 @@ Diff не меняет данные. Признак «порядок измен�
 ```ts
 interface LocalSettings {
   theme: 'light' | 'dark' | 'system';        // по умолчанию 'system'
-  uiKit: 'flat' | 'contrast';                 // по умолчанию 'flat'
+  uiKit: UiKit;                               // 'flat' (по умолчанию) | 'contrast' | 'tree' | 'cards' | 'mixed' | 'unified'
   sessionSwitchMode: 'ask' | 'save-and-switch' | 'switch-without-saving';
   sessionDisplay: 'list' | 'tabs';            // способ показа сессий в боковой панели (позже — folders)
   paneLayout: 1 | 2;                          // одна или две панели
@@ -443,6 +443,11 @@ interface LocalSettings {
 `autoSave` и `autoSaveMissingPolicy` — локальные настройки устройства: в файл экспорта не
 попадают, схема IndexedDB не меняется. `viewedSessionId` в `storage.local` не хранится — это
 состояние UI (см. §2.17).
+
+`UiKit` и список `UI_KITS` (`flat`, `contrast`, `tree`, `cards`, `mixed`, `unified`) объявлены
+в `src/core/types.ts` вместе с проверкой `isUiKit`; её используют `sanitizeSettings`
+(`src/storage/repositories.ts`, неизвестное значение → `flat`) и `updateSettings`
+(`src/service/service.ts`, неизвестное значение игнорируется).
 
 ### `chrome.storage.session` — runtime
 
@@ -518,8 +523,12 @@ interface RuntimeState {
 - **Темы и UI-киты**: семантические CSS-переменные (`--wt-bg`, `--wt-surface`, `--wt-text`,
   `--wt-muted`, `--wt-border`, `--wt-accent`, `--wt-danger`, `--wt-radius`, `--wt-row-h`,
   `--wt-font`). `document.documentElement.dataset.theme = 'light'|'dark'`,
-  `dataset.kit = 'flat'|'contrast'`. Компоненты используют только токены; смена кита не меняет
-  библиотеку компонентов.
+  `dataset.kit = 'flat'|'contrast'|'tree'|'cards'|'mixed'|'unified'`. Компоненты используют только
+  токены; смена кита не меняет библиотеку компонентов и разметку. Киты `flat` и `contrast` задают
+  токены (`:root`, `[data-kit='contrast']`, тёмные переопределения), а `tree`, `cards`, `mixed` и
+  `unified` работают на токенах `flat` и добавляют в `src/ui/theme.css` правила
+  `[data-kit='...'] .sidebar ...` / `.workspace .list ...` для оформления дерева сессии и групп
+  основного списка (выше специфичности scoped-стилей Vue, поэтому без `!important`).
 - **Локализация**: строки интерфейса — по-русски, собраны в `src/ui/texts.ts` (задел под i18n).
 
 ## 2.11. Браузерный адаптер и совместимость
@@ -642,7 +651,7 @@ Pull, поэтому частые вставки между соседями н�
 | Точка | Как расширять |
 |---|---|
 | Новое поле | Тип в `FieldType`, редактор значения, сериализатор в `core/fields.ts`; миграция не нужна |
-| Новый UI-кит | Набор CSS-переменных в `src/ui/theme.css` + id в `LocalSettings.uiKit` |
+| Новый UI-кит | id в `UI_KITS` (`src/core/types.ts`), подписи/описания в `src/ui/texts.ts`, набор CSS-переменных или правила `[data-kit='<id>']` в `src/ui/theme.css` (только на токенах `--wt-*`) |
 | Новый провайдер синхронизации | Отдельный модуль `SyncProvider { pull(), push() }` поверх формата экспорта; в MVP отсутствует |
 | Новый браузер | Реализация `BrowserAdapter`, проверка `capabilities` |
 | Новый язык | Словарь в `texts.ts` |

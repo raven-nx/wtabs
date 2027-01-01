@@ -12,7 +12,7 @@
 - WXT + Vue 3 + TypeScript + Vite; IndexedDB через `idb`; порядок — `fractional-indexing`.
 - MV3; Chrome/Chromium — основная сборка, Firefox — дополнительная; без сети и бэкенда.
 - Node.js 20+.
-- Версия: `0.2.4` — источник `package.json`, дублируется в `APP_VERSION` (`src/shared/defaults.ts`).
+- Версия: `0.3.0` — источник `package.json`, дублируется в `APP_VERSION` (`src/shared/defaults.ts`).
 
 | Команда | Что делает |
 |---|---|
@@ -46,7 +46,7 @@ Service Worker (entrypoints/background.ts → src/service)
 
 | Путь | Ответственность |
 |---|---|
-| `src/core/types.ts` | Модель данных, отчёты и `Snapshot` |
+| `src/core/types.ts` | Модель данных, отчёты, `Snapshot`, список UI-китов (`UI_KITS`, `UiKit`, `isUiKit`) |
 | `src/core/ids.ts` | Генерация UUID (`newId`) |
 | `src/core/order.ts` | Fractional-ключи, `sortByKey`, `needsRebalance`/`planRebalance` |
 | `src/core/fields.ts` | Системные поля, `ViewConfig` по умолчанию, форматирование |
@@ -68,10 +68,10 @@ Service Worker (entrypoints/background.ts → src/service)
 | `src/ui/rpc-client.ts` | Порт к SW, запросы/таймауты, авто-переподключение, события |
 | `src/ui/store.ts` | Единый реактивный стор и экшены (обёртки над RPC) |
 | `src/ui/derive.ts` | Чистые производные для UI: модель панели, колонки, favicon |
-| `src/ui/texts.ts` | Русские тексты интерфейса и форматтеры сообщений |
+| `src/ui/texts.ts` | Русские тексты интерфейса, подписи и описания UI-китов (`KIT_LABELS`, `KIT_HINTS`), форматтеры сообщений |
 | `src/ui/navigation.ts` | URL и открытие страницы приложения |
 | `src/ui/export-bytes.ts` | gzip/распаковка экспорта через Web Streams |
-| `src/ui/theme.css` | CSS-токены `--wt-*`: темы, UI-киты |
+| `src/ui/theme.css` | CSS-токены `--wt-*`: темы, киты `flat`/`contrast`, правила оформления дерева и списка групп для `tree`/`cards`/`mixed`/`unified` |
 | `src/ui/components/` | Компоненты Vue: `TabPane` (панель, DnD, выделение), `SessionsSidebar`, `TrashDrawer`, `SettingsDrawer`, `TabContextMenu`, `RowActions`, `MoveActions`, `GroupPicker`, `Modal` и диалоги `SwitchDialog`, `ApplyDialog`, `ApplyReportDialog`, `ImportDialog`, `ConfirmDialog` |
 | `entrypoints/background.ts` | SW: RPC-порт, рассылка событий, подписка на вкладки |
 | `entrypoints/app/` | Страница приложения (`app.html`, `App.vue`, `main.ts`) |
@@ -111,7 +111,9 @@ Service Worker (entrypoints/background.ts → src/service)
 
 ## Текущее состояние
 
-v0.2.4: M0 и M1 закрыты; M2 и M3 закрыты частично; M4 в работе. Актуальные задачи и
+v0.3.0: M0 и M1 закрыты; M2 и M3 закрыты частично; M4 в работе; в M5 закрыты M5-01…M5-03
+(просмотр сессий, дерево в сайдбаре, попап-поиск), осталось M5-04…M5-09; добавлены шесть
+UI-китов. Актуальные задачи и
 критерии приёмки — в [docs/06-roadmap.md](06-roadmap.md), история изменений — в
 [CHANGELOG.md](../CHANGELOG.md). `docs/archive/` — только история, при работе не читается.
 

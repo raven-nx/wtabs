@@ -1,4 +1,5 @@
 import { browser } from 'wxt/browser';
+import { isUiKit } from '../core/types';
 import type {
   FieldDef,
   LocalSettings,
@@ -122,7 +123,7 @@ function sanitizeSettings(raw: unknown): LocalSettings {
   const src = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof LocalSettings, unknown>>;
   return {
     theme: src.theme === 'light' || src.theme === 'dark' || src.theme === 'system' ? src.theme : DEFAULT_SETTINGS.theme,
-    uiKit: src.uiKit === 'contrast' ? 'contrast' : 'flat',
+    uiKit: isUiKit(src.uiKit) ? src.uiKit : DEFAULT_SETTINGS.uiKit,
     sessionSwitchMode:
       typeof src.sessionSwitchMode === 'string' &&
       (SESSION_SWITCH_MODES as readonly string[]).includes(src.sessionSwitchMode)

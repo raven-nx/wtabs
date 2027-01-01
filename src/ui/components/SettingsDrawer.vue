@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { UI_KITS, isUiKit } from '../../core/types';
 import type { LocalSettings } from '../../core/types';
 import { APP_VERSION } from '../../shared/defaults';
 import { isGzipSupported } from '../export-bytes';
@@ -8,6 +9,7 @@ import * as store from '../store';
 import {
   DISPLAY_LABELS,
   EXPORT_FORMAT_LABELS,
+  KIT_HINTS,
   KIT_LABELS,
   SWITCH_MODE_LABELS,
   THEME_LABELS,
@@ -20,7 +22,7 @@ const fileInput = ref<HTMLInputElement | null>(null);
 const gzipSupported = isGzipSupported();
 
 const THEMES: ReadonlyArray<LocalSettings['theme']> = ['system', 'light', 'dark'];
-const KITS: ReadonlyArray<LocalSettings['uiKit']> = ['flat', 'contrast'];
+const KITS = UI_KITS;
 const SWITCH_MODES = Object.keys(SWITCH_MODE_LABELS) as Array<LocalSettings['sessionSwitchMode']>;
 const EXPORT_FORMATS: ReadonlyArray<ExportFormat> = ['pretty', 'compact'];
 const exportFormat = computed<ExportFormat>(() =>
@@ -31,8 +33,9 @@ function setTheme(theme: LocalSettings['theme']): void {
   void store.updateSettings({ theme });
 }
 
-function setKit(uiKit: LocalSettings['uiKit']): void {
-  void store.updateSettings({ uiKit });
+function onKitChange(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value;
+  if (isUiKit(value)) void store.updateSettings({ uiKit: value });
 }
 
 function onSwitchModeChange(event: Event): void {
@@ -111,22 +114,15 @@ async function onFileChange(event: Event): Promise<void> {
               </button>
             </div>
           </div>
-          <div class="row">
+          <label class="field">
             <span class="row-label">{{ t.kitLabel }}</span>
-            <div class="wt-seg" role="group" :aria-label="t.kitLabel">
-              <button
-                v-for="kit in KITS"
-                :key="kit"
-                type="button"
-                :class="{ 'is-active': settings.uiKit === kit }"
-                :aria-pressed="settings.uiKit === kit"
-                @click="setKit(kit)"
-              >
+            <select class="wt-select" :value="settings.uiKit" @change="onKitChange">
+              <option v-for="kit in KITS" :key="kit" :value="kit">
                 {{ KIT_LABELS[kit] }}
-              </button>
-            </div>
-          </div>
-          <div class="hint wt-muted">{{ t.kitHint }}</div>
+              </option>
+            </select>
+          </label>
+          <div class="hint wt-muted">{{ KIT_HINTS[settings.uiKit] }}</div>
         </section>
 
         <section class="section">

@@ -263,6 +263,17 @@ export interface MoveReport {
   reason: string | null;
 }
 
+export interface TransferReport {
+  /** Сколько записей перенесено или скопировано (включая вкладки групп). */
+  tabs: number;
+  /** Сколько групп перенесено или скопировано. */
+  groups: number;
+  /** Сколько выбранных вкладок и групп пропущено (группа считается за один элемент). */
+  skipped: number;
+  /** Причина, если ничего не перенесено и не скопировано. */
+  reason: string | null;
+}
+
 export interface ExportData {
   sessions: Session[];
   groups: TabGroup[];

@@ -56,6 +56,8 @@ Service Worker (entrypoints/background.ts → src/service)
 | `src/core/pull.ts` | План Pull (`pullSession`): что создать/обновить и новые `sortKey` |
 | `src/core/move.ts` | План перемещения записей (`planMove`) |
 | `src/core/duplicate.ts` | План дублирования вкладок и групп (`planDuplicateTabs`, `planDuplicateGroup`) (M5-04) |
+| `src/core/transfer.ts` | План переноса/копирования вкладок и групп между сессиями (`planTransfer`) (M5-05) |
+| `src/core/rebalance.ts` | План перебалансировки `sortKey` по контейнерам сессии (`planSessionRebalance`) |
 | `src/core/selection.ts` | Выделение: клик, диапазон, инверсия, рамка |
 | `src/core/import.ts` | Валидация и нормализация импорта (`normalizeExportFile`, лимиты) |
 | `src/core/export-format.ts` | Конверт экспорта v2, миграция v1→v2, `formatExportJson` |
@@ -90,7 +92,8 @@ Service Worker (entrypoints/background.ts → src/service)
 - **RPC:** UI → `rpc-client` → порт SW (`entrypoints/background.ts` → `WTabsService.handle`). Read-only `getSnapshot`/`getTrash`/`getSessionDetails`/`exportData` не рассылают `state-changed`; события — `state-changed` и `live-changed`. См. [docs/02 §2.3](02-architecture.md#23-service-worker-жизненный-цикл-rpc-очередь).
 - **Просмотр сессий:** `viewedSessionId` — локальное состояние UI-стора (`src/ui/store.ts`); состав произвольной сессии — read-only `getSessionDetails`; мутации работают по явному `sessionId`/ID сущности для любой сессии без изменения runtime-привязок активной; активная переключается только `switchSession` («Сделать активной и применить»). См. [docs/02 §2.17.1](02-architecture.md#2171-просматриваемая-и-активная-сессии-m5-01--реализовано).
 - **Попап-поиск (M5-03):** read-only `searchRecords(query)` + чистая `searchTabsAcrossSessions` в `src/core/search.ts`; результат содержит запись, сессию и группу; без запроса попап показывает просматриваемую сессию через `getSessionDetails`/снимок и `buildPopupModel`, с запросом — плоские результаты через `buildSearchPopupModel`. См. [docs/02 §2.17.3](02-architecture.md#2173-попап-поиск-m5-03--реализовано).
-- **Дублирование (M5-04):** RPC `duplicateTabs`/`duplicateGroup` + чистое ядро `src/core/duplicate.ts` (`planDuplicateTabs`, `planDuplicateGroup`); копии пишутся одной readwrite-транзакцией IDB в любой сессии без изменения runtime, дубликаты привязок не получают. См. [docs/02 §2.17.4](02-architecture.md#2174-дублирование-перенос-и-копирование-m5-04--реализовано-m5-05m5-06--план).
+- **Дублирование (M5-04):** RPC `duplicateTabs`/`duplicateGroup` + чистое ядро `src/core/duplicate.ts` (`planDuplicateTabs`, `planDuplicateGroup`); копии пишутся одной readwrite-транзакцией IDB в любой сессии без изменения runtime, дубликаты привязок не получают. См. [docs/02 §2.17.4](02-architecture.md#2174-дублирование-перенос-и-копирование-m5-04-m5-05--реализовано-m5-06--план).
+- **Перенос/копирование между сессиями (M5-05):** RPC `transferRecords` (move/copy) и `pasteTabs` (copy) + чистое ядро `src/core/transfer.ts` (`planTransfer`) и `src/core/rebalance.ts` (`planSessionRebalance`); цели — верхний уровень, группа, `before`/`after` якоря; одна readwrite-транзакция IDB с перебалансировкой целевой сессии, браузерные API не вызываются; при переносе из активной сессии runtime-привязки перенесённых записей/групп удаляются, копии привязок не получают. См. [docs/02 §2.17.4](02-architecture.md#2174-дублирование-перенос-и-копирование-m5-04-m5-05--реализовано-m5-06--план).
 - **Pull (capture):** чтение реальных вкладок/групп → `reconcile`/diff → `pullSession` → сохранение в БД; записи, отсутствующие в браузере, не удаляются. См. [docs/02 §2.6](02-architecture.md).
 - **Apply:** предпросмотр, опция «Добавить новые вкладки», `skipped` для неоткрывающихся URL, закрываемые вкладки — в корзину; идемпотентно, записи из БД не удаляет. См. [docs/02 §2.7](02-architecture.md).
 - **Переключение сессий:** режимы `ask` / `save-and-switch` / `switch-without-saving`. См. [docs/02 §2.8](02-architecture.md#28-переключение-сессий).
@@ -113,9 +116,9 @@ Service Worker (entrypoints/background.ts → src/service)
 
 ## Текущее состояние
 
-v0.3.0: M0 и M1 закрыты; M2 и M3 закрыты частично; M4 в работе; в M5 закрыты M5-01…M5-04
-(просмотр сессий, дерево в сайдбаре, попап-поиск, дублирование вкладок и групп), осталось
-M5-05…M5-09; добавлены шесть UI-китов. Актуальные задачи и
+v0.3.0: M0 и M1 закрыты; M2 и M3 закрыты частично; M4 в работе; в M5 закрыты M5-01…M5-05
+(просмотр сессий, дерево в сайдбаре, попап-поиск, дублирование, перенос и копирование между
+сессиями), осталось M5-06…M5-09; добавлены шесть UI-китов. Актуальные задачи и
 критерии приёмки — в [docs/06-roadmap.md](06-roadmap.md), история изменений — в
 [CHANGELOG.md](../CHANGELOG.md). `docs/archive/` — только история, при работе не читается.
 

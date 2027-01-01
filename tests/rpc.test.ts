@@ -43,6 +43,8 @@ describe('rpc: read-only методы не вызывают state-changed', () =
       'openRecord',
       'activateRecord',
       'moveTabs',
+      'transferRecords',
+      'pasteTabs',
       'duplicateTabs',
       'duplicateGroup',
       'updateView',

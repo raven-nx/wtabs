@@ -11,9 +11,11 @@ import {
   compareBySortKey,
   keyAfter,
   maxKey,
-  planRebalance,
   sortByKey,
 } from '../core/order';
+import { planSessionRebalance } from '../core/rebalance';
+import { planTransfer } from '../core/transfer';
+import type { TransferMode, TransferRequest, TransferTarget } from '../core/transfer';
 import { buildFlatOrder, isNewTabUrl, isOpenableUrl, isRestorableUrl, unrestorableReason } from '../core/plan';
 import { pullSession } from '../core/pull';
 import { computeDiff, matchSessionToLive } from '../core/reconcile';
@@ -45,6 +47,7 @@ import type {
   TabGroup,
   TabRecord,
   Tombstone,
+  TransferReport,
   TrashBatch,
   ViewConfig,
 } from '../core/types';
@@ -137,6 +140,27 @@ function parseMoveRequest(raw: unknown): MoveRequest | null {
     case 'top':
     case 'pinned':
       return position ? { kind: o.kind, ids, position } : null;
+    default:
+      return null;
+  }
+}
+
+/** Валидация цели переноса/копирования между сессиями из RPC. */
+function parseTransferTarget(raw: unknown): TransferTarget | null {
+  const o = asObject(raw);
+  const position = o.position === 'start' || o.position === 'end' ? o.position : null;
+  switch (o.kind) {
+    case 'top':
+      return position ? { kind: 'top', position } : null;
+    case 'group':
+      if (!position || typeof o.groupId !== 'string' || o.groupId.length === 0) return null;
+      return { kind: 'group', groupId: o.groupId, position };
+    case 'before':
+    case 'after':
+      if (typeof o.anchorId === 'string' && o.anchorId.length > 0) {
+        return { kind: o.kind, anchorId: o.anchorId };
+      }
+      return null;
     default:
       return null;
   }
@@ -249,6 +273,10 @@ export class WTabsService {
         return this.activateRecord(requireString(p.id, 'id'));
       case 'moveTabs':
         return this.moveTabs(p.request, optionalSessionId(p));
+      case 'transferRecords':
+        return this.transferRecords(p);
+      case 'pasteTabs':
+        return this.transferRecords(p, 'copy');
       case 'updateView':
         return this.updateView(asObject(p.patch), optionalSessionId(p));
       case 'updateSettings':
@@ -1151,6 +1179,150 @@ export class WTabsService {
   }
 
   /**
+   * Перенос или копирование записей и групп между сессиями (M5-05):
+   * `transferRecords` — режим из `params.mode` (`move`/`copy`),
+   * `pasteTabs` — принудительное копирование. Одна readwrite-транзакция IDB
+   * (включая перебалансировку целевой сессии), браузерные API не вызываются.
+   * При переносе из активной сессии runtime-привязка записей/групп удаляется;
+   * копии привязок не получают.
+   */
+  private async transferRecords(params: unknown, forcedMode?: TransferMode): Promise<TransferReport> {
+    const p = asObject(params);
+    const ids = Array.isArray(p.ids)
+      ? [...new Set(p.ids.filter((x): x is string => typeof x === 'string' && x.length > 0))]
+      : [];
+    if (ids.length === 0) throw new ServiceError('VALIDATION', 'Не выбраны записи для переноса');
+    const requestedMode = p.mode === 'move' || p.mode === 'copy' ? p.mode : null;
+    const mode: TransferMode | null = forcedMode ?? requestedMode;
+    if (!mode) throw new ServiceError('VALIDATION', 'Некорректный режим переноса');
+    const target = parseTransferTarget(p.target);
+    if (!target) throw new ServiceError('VALIDATION', 'Некорректная цель переноса');
+    const targetSessionId = requireString(p.targetSessionId, 'targetSessionId');
+    const sourceSessionId = optionalSessionId(p);
+
+    let source: Session | null;
+    if (sourceSessionId !== undefined) {
+      source = (await repo.getSession(sourceSessionId)) ?? null;
+      if (!source) throw new ServiceError('NOT_FOUND', 'Сессия не найдена');
+    } else {
+      source = await this.getActiveSession();
+      if (!source) throw new ServiceError('NO_ACTIVE_SESSION', 'Нет активной сессии');
+    }
+    const targetSession = await repo.getSession(targetSessionId);
+    if (!targetSession) throw new ServiceError('NOT_FOUND', 'Сессия не найдена');
+    if (targetSession.id === source.id) {
+      throw new ServiceError('VALIDATION', 'Целевая сессия должна отличаться от исходной');
+    }
+
+    const [sourceTabs, sourceGroups, targetTabs, targetGroups] = await Promise.all([
+      repo.getTabsBySession(source.id),
+      repo.getGroupsBySession(source.id),
+      repo.getTabsBySession(targetSession.id),
+      repo.getGroupsBySession(targetSession.id),
+    ]);
+    const now = Date.now();
+
+    // Предварительная перебалансировка целевой сессии в памяти: ключи становятся
+    // валидными и уникальными до расчёта позиции вставки (FR-XFER-3).
+    const preRebalance = planSessionRebalance(targetTabs, targetGroups);
+    const preTabKeys = new Map(preRebalance.tabs.map((change) => [change.id, change.sortKey]));
+    const preGroupKeys = new Map(preRebalance.groups.map((change) => [change.id, change.sortKey]));
+    const rebalancedTabs = targetTabs.map((tab): TabRecord => {
+      const sortKey = preTabKeys.get(tab.id);
+      return sortKey !== undefined && sortKey !== tab.sortKey
+        ? { ...tab, sortKey, updatedAt: now }
+        : tab;
+    });
+    const rebalancedGroups = targetGroups.map((group): TabGroup => {
+      const sortKey = preGroupKeys.get(group.id);
+      return sortKey !== undefined && sortKey !== group.sortKey
+        ? { ...group, sortKey, updatedAt: now }
+        : group;
+    });
+
+    const request: TransferRequest = { mode, ids, target };
+    const plan = planTransfer(
+      { sessionId: source.id, tabs: sourceTabs, groups: sourceGroups },
+      { sessionId: targetSession.id, tabs: rebalancedTabs, groups: rebalancedGroups },
+      request,
+      now,
+    );
+    if (plan.tabs.length === 0 && plan.groups.length === 0) return plan.report;
+
+    // Состояние целевой сессии после вставки — для финальной перебалансировки
+    // в той же readwrite-транзакции (если ключи вставки оказались слишком длинными).
+    const resultTabs = new Map(rebalancedTabs.map((tab) => [tab.id, tab]));
+    for (const tab of plan.tabs) resultTabs.set(tab.id, tab);
+    const resultGroups = new Map(rebalancedGroups.map((group) => [group.id, group]));
+    for (const group of plan.groups) resultGroups.set(group.id, group);
+    const postRebalance = planSessionRebalance(
+      [...resultTabs.values()],
+      [...resultGroups.values()],
+    );
+
+    const upsertTabs = new Map<string, TabRecord>();
+    for (const tab of rebalancedTabs) {
+      if (preTabKeys.has(tab.id)) upsertTabs.set(tab.id, tab);
+    }
+    for (const tab of plan.tabs) upsertTabs.set(tab.id, tab);
+    for (const change of postRebalance.tabs) {
+      const existing = resultTabs.get(change.id);
+      if (!existing) continue;
+      const current = upsertTabs.get(change.id) ?? existing;
+      if (current.sortKey === change.sortKey) continue;
+      const next: TabRecord = { ...current, sortKey: change.sortKey, updatedAt: now };
+      resultTabs.set(change.id, next);
+      upsertTabs.set(change.id, next);
+    }
+    const upsertGroups = new Map<string, TabGroup>();
+    for (const group of rebalancedGroups) {
+      if (preGroupKeys.has(group.id)) upsertGroups.set(group.id, group);
+    }
+    for (const group of plan.groups) upsertGroups.set(group.id, group);
+    for (const change of postRebalance.groups) {
+      const existing = resultGroups.get(change.id);
+      if (!existing) continue;
+      const current = upsertGroups.get(change.id) ?? existing;
+      if (current.sortKey === change.sortKey) continue;
+      const next: TabGroup = { ...current, sortKey: change.sortKey, updatedAt: now };
+      resultGroups.set(change.id, next);
+      upsertGroups.set(change.id, next);
+    }
+
+    const db = await getDb();
+    const tx = db.transaction(['tabs', 'groups'], 'readwrite');
+    for (const tab of upsertTabs.values()) void tx.objectStore('tabs').put(tab);
+    for (const group of upsertGroups.values()) void tx.objectStore('groups').put(group);
+    await tx.done;
+
+    if (mode === 'move') {
+      const activeId = await repo.getActiveSessionId();
+      if (activeId === source.id) {
+        const runtime = await repo.getRuntime();
+        let runtimeChanged = false;
+        for (const tab of plan.tabs) {
+          if (runtime.bindings[tab.id] !== undefined) {
+            delete runtime.bindings[tab.id];
+            runtimeChanged = true;
+          }
+          if (runtime.orphanBindings[tab.id] !== undefined) {
+            delete runtime.orphanBindings[tab.id];
+            runtimeChanged = true;
+          }
+        }
+        for (const group of plan.groups) {
+          if (runtime.groupBindings[group.id] !== undefined) {
+            delete runtime.groupBindings[group.id];
+            runtimeChanged = true;
+          }
+        }
+        if (runtimeChanged) await repo.saveRuntime(runtime);
+      }
+    }
+    return plan.report;
+  }
+
+  /**
    * Перебалансировка fractional-ключей сессии по контейнерам:
    * закреплённые (`pinned && groupId === null`), верхний уровень
    * (незакреплённые `groupId === null` + все группы), записи каждой группы.
@@ -1166,40 +1338,19 @@ export class WTabsService {
 
     const tabById = new Map(tabs.map((tab) => [tab.id, tab]));
     const groupById = new Map(groups.map((group) => [group.id, group]));
-    const tabKeys = new Map<string, string>();
-    const groupKeys = new Map<string, string>();
-
-    const collectTabChanges = (items: readonly { id: string; sortKey: string }[]): void => {
-      for (const change of planRebalance(items)) tabKeys.set(change.id, change.sortKey);
-    };
-
-    collectTabChanges(tabs.filter((tab) => tab.pinned && tab.groupId === null));
-
-    const topItems: Array<{ id: string; sortKey: string }> = [
-      ...tabs.filter((tab) => !tab.pinned && tab.groupId === null),
-      ...groups,
-    ];
-    for (const change of planRebalance(topItems)) {
-      if (tabById.has(change.id)) tabKeys.set(change.id, change.sortKey);
-      else if (groupById.has(change.id)) groupKeys.set(change.id, change.sortKey);
-    }
-
-    for (const group of groups) {
-      collectTabChanges(tabs.filter((tab) => !tab.pinned && tab.groupId === group.id));
-    }
-
+    const rebalance = planSessionRebalance(tabs, groups);
     const now = Date.now();
     const changedTabs: TabRecord[] = [];
-    for (const [id, sortKey] of tabKeys) {
-      const tab = tabById.get(id);
-      if (!tab || tab.sortKey === sortKey) continue;
-      changedTabs.push({ ...tab, sortKey, updatedAt: now });
+    for (const change of rebalance.tabs) {
+      const tab = tabById.get(change.id);
+      if (!tab || tab.sortKey === change.sortKey) continue;
+      changedTabs.push({ ...tab, sortKey: change.sortKey, updatedAt: now });
     }
     const changedGroups: TabGroup[] = [];
-    for (const [id, sortKey] of groupKeys) {
-      const group = groupById.get(id);
-      if (!group || group.sortKey === sortKey) continue;
-      changedGroups.push({ ...group, sortKey, updatedAt: now });
+    for (const change of rebalance.groups) {
+      const group = groupById.get(change.id);
+      if (!group || group.sortKey === change.sortKey) continue;
+      changedGroups.push({ ...group, sortKey: change.sortKey, updatedAt: now });
     }
     if (changedTabs.length === 0 && changedGroups.length === 0) return 0;
 

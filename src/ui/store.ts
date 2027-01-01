@@ -39,6 +39,8 @@ import {
   captureToast,
   copiedToast,
   diffTotal,
+  duplicatedGroupToast,
+  duplicatedTabsToast,
   importDoneToast,
   movedToTrashToast,
   recordsCount,
@@ -622,6 +624,19 @@ export async function deleteTabs(ids: readonly string[]): Promise<void> {
   }
 }
 
+export async function duplicateTabs(ids: readonly string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const sessionId = currentViewedId();
+  if (!sessionId) return;
+  try {
+    const created = await rpc.call<TabRecord[]>('duplicateTabs', { ids: [...ids], sessionId });
+    await refreshSnapshot();
+    if (created.length > 0) toast('success', duplicatedTabsToast(created.length));
+  } catch (error) {
+    toast('error', errorText(error));
+  }
+}
+
 export async function openRecord(id: string): Promise<void> {
   try {
     await rpc.call('openRecord', { id });
@@ -745,6 +760,18 @@ export async function updateGroup(
 
 export async function toggleGroupCollapsed(group: TabGroup): Promise<void> {
   await updateGroup(group.id, { collapsed: !group.collapsed });
+}
+
+export async function duplicateGroup(groupId: string): Promise<void> {
+  try {
+    const result = await rpc.call<{ group: TabGroup; tabs: TabRecord[] }>('duplicateGroup', {
+      groupId,
+    });
+    await refreshSnapshot();
+    toast('success', duplicatedGroupToast(result.group.name, result.tabs.length));
+  } catch (error) {
+    toast('error', errorText(error));
+  }
 }
 
 export async function renameGroup(groupId: string, name: string): Promise<void> {

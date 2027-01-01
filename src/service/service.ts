@@ -1,4 +1,6 @@
 import type { BrowserAdapter } from '../browser/adapter';
+import { planDuplicateGroup, planDuplicateTabs } from '../core/duplicate';
+import type { DuplicateGroupResult } from '../core/duplicate';
 import { createDefaultView, fallbackTitle } from '../core/fields';
 import { normalizeExportFile, normalizeView } from '../core/import';
 import { newId } from '../core/ids';
@@ -233,6 +235,10 @@ export class WTabsService {
         return this.deleteGroup(requireString(p.groupId, 'groupId'));
       case 'updateGroup':
         return this.updateGroup(requireString(p.groupId, 'groupId'), asObject(p.patch));
+      case 'duplicateTabs':
+        return this.duplicateTabs(p.ids, optionalSessionId(p));
+      case 'duplicateGroup':
+        return this.duplicateGroup(requireString(p.groupId, 'groupId'));
       case 'restoreTrash':
         return this.restoreTrash(requireString(p.batchId, 'batchId'));
       case 'clearTrash':
@@ -887,6 +893,63 @@ export class WTabsService {
     await tx.done;
     if (runtime) await repo.saveRuntime(runtime);
     await this.pruneTrashInternal();
+  }
+
+  // ---------- Дублирование ----------
+
+  /**
+   * Дублирование выбранных записей в любой сессии (M5-04): новые ID, без
+   * runtime-привязок, запись копий одной readwrite-транзакцией IDB.
+   */
+  private async duplicateTabs(rawIds: unknown, sessionId?: string): Promise<TabRecord[]> {
+    const ids = Array.isArray(rawIds)
+      ? [...new Set(rawIds.filter((x): x is string => typeof x === 'string' && x.length > 0))]
+      : [];
+    if (ids.length === 0) return [];
+    let session: Session | null;
+    if (sessionId !== undefined) {
+      session = (await repo.getSession(sessionId)) ?? null;
+      if (!session) throw new ServiceError('NOT_FOUND', 'Сессия не найдена');
+    } else {
+      session = await this.getActiveSession();
+      if (!session) throw new ServiceError('NO_ACTIVE_SESSION', 'Нет активной сессии');
+    }
+    const [tabs, groups] = await Promise.all([
+      repo.getTabsBySession(session.id),
+      repo.getGroupsBySession(session.id),
+    ]);
+    const created = planDuplicateTabs(tabs, groups, ids, Date.now());
+    if (created.length === 0) return [];
+    const db = await getDb();
+    const tx = db.transaction('tabs', 'readwrite');
+    for (const tab of created) void tx.store.put(tab);
+    await tx.done;
+    await this.rebalanceSessionIfNeeded(session.id);
+    return created;
+  }
+
+  /**
+   * Дублирование группы вместе с вкладками в любой сессии (M5-04): копия группы
+   * и все её вкладки пишутся одной readwrite-транзакцией IDB, runtime не меняется.
+   */
+  private async duplicateGroup(groupId: string): Promise<DuplicateGroupResult> {
+    const db = await getDb();
+    const group = await db.get('groups', groupId);
+    if (!group) throw new ServiceError('NOT_FOUND', 'Группа не найдена');
+    const session = await repo.getSession(group.sessionId);
+    if (!session) throw new ServiceError('NOT_FOUND', 'Сессия не найдена');
+    const [tabs, groups] = await Promise.all([
+      repo.getTabsBySession(session.id),
+      repo.getGroupsBySession(session.id),
+    ]);
+    const result = planDuplicateGroup(groups, tabs, groupId, Date.now());
+    if (!result) throw new ServiceError('NOT_FOUND', 'Группа не найдена');
+    const tx = db.transaction(['groups', 'tabs'], 'readwrite');
+    void tx.objectStore('groups').put(result.group);
+    for (const tab of result.tabs) void tx.objectStore('tabs').put(tab);
+    await tx.done;
+    await this.rebalanceSessionIfNeeded(session.id);
+    return result;
   }
 
   // ---------- Корзина ----------

@@ -712,6 +712,14 @@ function onPaneKeydown(event: KeyboardEvent): void {
         <button type="button" class="sel-btn" :title="t.selCopy" @click="store.copyLinks(selectedIds)">
           ⧉ <span>{{ t.selCopy }}</span>
         </button>
+        <button
+          type="button"
+          class="sel-btn"
+          :title="t.selDuplicate"
+          @click="store.duplicateTabs(selectedIds)"
+        >
+          ❐ <span>{{ t.selDuplicate }}</span>
+        </button>
         <div class="sel-group">
           <button
             type="button"
@@ -871,6 +879,15 @@ function onPaneKeydown(event: KeyboardEvent): void {
                   @click="beginGroupEdit(item.group)"
                 >
                   ✎
+                </button>
+                <button
+                  type="button"
+                  class="group-btn"
+                  :title="t.duplicateGroup"
+                  :aria-label="t.duplicateGroup"
+                  @click="store.duplicateGroup(item.group.id)"
+                >
+                  ❐
                 </button>
                 <button
                   type="button"

@@ -147,6 +147,7 @@ export const t = {
   openHint: 'Открыть в новой вкладке',
   switchToTabHint: 'Переключиться на вкладку в браузере',
   copyLinkHint: 'Копировать ссылку',
+  duplicateTabHint: 'Дублировать вкладку',
   deleteTabHint: 'Удалить вкладку (в корзину)',
   renameHint: 'Переименовать (F2)',
   favoriteOn: 'В избранное',
@@ -158,6 +159,7 @@ export const t = {
   groupCollapse: 'Свернуть группу',
   groupExpand: 'Развернуть группу',
   groupColor: 'Цвет группы',
+  duplicateGroup: 'Дублировать группу',
   deleteGroup: 'Удалить группу',
   titleColumn: 'Название',
   noTitle: 'Без названия',
@@ -172,6 +174,7 @@ export const t = {
   selPin: 'Закрепить',
   selUnpin: 'Открепить',
   selCopy: 'Копировать ссылки',
+  selDuplicate: 'Дублировать',
   selDelete: 'Удалить',
   selClear: 'Снять выделение',
   selMove: 'Переместить',
@@ -200,6 +203,7 @@ export const t = {
   ctxOpen: 'Открыть в новой вкладке',
   ctxSwitch: 'Переключиться на вкладку',
   ctxRename: 'Переименовать',
+  ctxDuplicate: 'Дублировать',
   ctxCopy: 'Копировать ссылку',
   ctxCopyMany: 'Копировать ссылки',
   ctxDelete: 'Удалить',
@@ -454,6 +458,15 @@ export function copiedToast(n: number): string {
 
 export function movedToTrashToast(n: number): string {
   return `Перенесено в корзину: ${recordsCount(n)}. Вкладки в браузере останутся открытыми до применения.`;
+}
+
+export function duplicatedTabsToast(n: number): string {
+  if (n === 1) return 'Вкладка продублирована.';
+  return `Продублировано вкладок: ${n}.`;
+}
+
+export function duplicatedGroupToast(name: string, tabs: number): string {
+  return `Дубликат группы «${name}» создан (${recordsCount(tabs)}).`;
 }
 
 export function restoredToast(n: number): string {

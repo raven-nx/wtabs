@@ -7,6 +7,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- M5-04: дублирование вкладок и групп — чистое ядро `src/core/duplicate.ts` (`planDuplicateTabs`, `planDuplicateGroup`): новые ID, все поля, флаги и `custom` глубокой копией, `createdAt/updatedAt = now`, копия вкладки сразу после оригинала, копия группы с вкладками в исходном порядке сразу после оригинала, инвариант `pinned → groupId = null`; RPC `duplicateTabs` (`ids`, `sessionId`) и `duplicateGroup` (`groupId`) одной readwrite-транзакцией IDB в активной или просматриваемой сессии без изменения runtime и без привязок копий; кнопки/пункты «Дублировать» в строке вкладки, контекстном меню, заголовке группы и тулбаре выделения, тосты в `src/ui/texts.ts`, ширина блока действий строки `--wt-row-actions-w` увеличена до 260px; юнит-тесты `tests/duplicate.test.ts`, интеграционные `tests/service-duplicate.test.ts`, обновлённый `tests/rpc.test.ts`.
+
 ## [0.3.0] - 2027-01-02
 
 Выпуск 0.3.0: навигация по сессиям без замены вкладок браузера (M5-01), раскрываемое дерево

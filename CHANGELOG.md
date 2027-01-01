@@ -9,6 +9,7 @@
 
 ### Added
 
+- План этапа M5 «Навигация, перенос, автосохранение» (v0.3–0.5): в `docs/04-functional-spec.md` добавлены FR-NAV, FR-POP, FR-DUP, FR-XFER, FR-AUTO; в `docs/06-roadmap.md` — задачи M5-01…M5-09, порядок версий 0.3→0.5 и вынос незакрытых M3 в backlog; в `docs/02-architecture.md`, `docs/03-data-model.md` и `docs/05-ui-spec.md` описаны модель viewed/active, новые read-only RPC, настройки и UI; схема IndexedDB не меняется.
 - Карта проекта для агентов `docs/00-project-map.md` и её встраивание в правила обновления документации (`AGENTS.md`, `docs/07-ai-development-guide.md`, `docs/06-roadmap.md`, `README.md`).
 
 ## [0.2.4] - 2026-12-28

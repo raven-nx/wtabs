@@ -334,6 +334,10 @@ interface LocalSettings {
   compressExport: boolean;
   /** Форматировать JSON резервной копии с отступами (локально, не экспортируется). */
   prettyExport: boolean;
+  /** M5-07: автосохранение активной сессии (локально, не экспортируется). */
+  autoSave: boolean;
+  /** M5-07: что делать с отсутствующими в браузере вкладками (локально, не экспортируется). */
+  autoSaveMissingPolicy: 'ask' | 'trash' | 'keep';
 }
 const DEFAULT_SETTINGS: LocalSettings = {
   theme: 'system',
@@ -345,6 +349,8 @@ const DEFAULT_SETTINGS: LocalSettings = {
   includeTrashInExport: true,
   compressExport: false,
   prettyExport: true,
+  autoSave: false,
+  autoSaveMissingPolicy: 'ask',
 };
 ```
 
@@ -357,17 +363,40 @@ const DEFAULT_SETTINGS: LocalSettings = {
 санитизируется как boolean (неверный тип → значение по умолчанию), `updateSettings` принимает
 только boolean.
 
+`autoSave` и `autoSaveMissingPolicy` (M5-07) — локальные настройки автосохранения активной
+сессии: в файл резервной копии не попадают, на `schemaVersion` и структуру формата не влияют,
+миграция IndexedDB не требуется. `autoSave` санитизируется как boolean (по умолчанию `false`),
+`autoSaveMissingPolicy` — только `'ask' | 'trash' | 'keep'` (по умолчанию `'ask'`).
+
+`viewedSessionId` (M5-01) — **не** поле БД и не ключ `storage.local`/`storage.session`: это
+локальное состояние UI-стора (какая сессия открыта на просмотр). В `storage.local` по-прежнему
+хранится только `activeSessionId` — активная (браузерная) сессия.
+
 ### `chrome.storage.session` (ключ `runtime`)
 
 ```ts
+interface PendingAutoSavePrompt {
+  sessionId: string;
+  missing: Array<{ recordId: string; title: string; url: string }>;
+  createdAt: number;
+}
+
 interface RuntimeState {
   managedWindowId: number | null;
   bindings: Record<string, number>;        // recordId → native tab id
   groupBindings: Record<string, number>;   // groupId → native group id
   orphanBindings: Record<string, number>;  // recordId → native tab id для записей, удалённых в корзину,
                                            // чьи реальные вкладки ещё открыты
+  /** M5-08: отложенный вопрос автосохранения; локально, не экспортируется. */
+  pendingAutoSavePrompt?: PendingAutoSavePrompt | null;
 }
 ```
+
+`pendingAutoSavePrompt` заполняется сервисом (M5-08), когда при включённом `autoSave` есть
+отсутствующие в браузере вкладки, а UI не может показать вопрос сразу: новые/изменённые
+вкладки уже сохранены, отсутствующие не тронуты. Вопрос показывается при следующем открытии
+приложения/попапа и очищается после ответа пользователя (`autoSaveResolve`). Схема IndexedDB не
+меняется.
 
 **Потеря `groupBindings`.** `storage.session` очищается при перезапуске браузера и обновлении
 расширения. При следующем Pull live-группы без привязки сопоставляются с существующими
@@ -413,6 +442,21 @@ UI. `Snapshot.trashCount` и `SessionSummary.tabCount` всегда соглас
 
 UI сам строит `view` из `activeView`; локальные временные переключатели (например, поиск)
 живут в сторе и не сохраняются.
+
+### Детали произвольной сессии (`getSessionDetails`, M5-01)
+
+```ts
+interface SessionDetails {
+  session: Session;
+  groups: TabGroup[];
+  tabs: TabRecord[];
+  view: ViewConfig | null;
+}
+```
+
+Read-only RPC `getSessionDetails(sessionId)` возвращает состав просматриваемой/раскрываемой
+сессии, не меняя `Snapshot` и не рассылая `state-changed`. `Snapshot` по-прежнему описывает
+активную сессию (`groups`, `tabs`, `activeView`, `live`, `missingIds`, `diff`).
 
 ## 3.7. Формат экспорта / импорта
 

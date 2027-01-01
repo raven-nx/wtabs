@@ -1744,7 +1744,7 @@ function onPaneKeydown(event: KeyboardEvent): void {
 }
 
 .group-name {
-  font-weight: 600;
+  font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

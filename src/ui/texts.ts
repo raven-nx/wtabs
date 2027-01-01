@@ -111,6 +111,10 @@ export const t = {
   makeActive: 'Сделать активной и применить',
   makeActiveHint: 'Сделать сессию активной и применить её вкладки к браузеру',
   viewedLoadError: 'Не удалось загрузить сессию',
+  expandSession: 'Развернуть сессию',
+  collapseSession: 'Свернуть сессию',
+  sessionTree: 'Состав сессии',
+  sessionEmpty: 'В сессии пока нет записей',
   diffTooltipPrefix: 'Расхождения с браузером',
 
   // Панель базы

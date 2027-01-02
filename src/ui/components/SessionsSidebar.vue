@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
-import type { SessionSummary, SessionDetails, TabRecord } from '../../core/types';
+import { isValidDndDrop } from '../../core/dnd';
+import type { DndSessionData, DndZone } from '../../core/dnd';
+import type { SessionSummary, SessionDetails, TabGroup, TabRecord } from '../../core/types';
 import { state } from '../store';
 import * as store from '../store';
+import * as dndUi from '../dnd';
 import { rpc, RpcCallError } from '../rpc-client';
 import { diffParts, recordsCount, t } from '../texts';
 
@@ -208,6 +211,204 @@ async function commitEdit(session: SessionSummary): Promise<void> {
   if (value.trim() === session.name) return;
   await store.renameSession(session.id, value);
 }
+
+// ---------- Drag & drop между панелью и деревом сайдбара ----------
+
+interface SidebarDrop {
+  sessionId: string;
+  zone: DndZone;
+}
+
+const dropState = ref<SidebarDrop | null>(null);
+let autoExpandTimer: number | null = null;
+let autoExpandSessionId: string | null = null;
+
+function sessionData(sessionId: string): DndSessionData {
+  const details = detailsById.value[sessionId];
+  return { sessionId, tabs: details?.tabs ?? [], groups: details?.groups ?? [] };
+}
+
+function dropValid(zone: DndZone): boolean {
+  const items = dndUi.dragItems();
+  return Boolean(items && dndUi.dnd.source && isValidDndDrop(items, zone, dndUi.dnd.source, sessionData(zone.sessionId)));
+}
+
+function clearAutoExpand(): void {
+  if (autoExpandTimer !== null) {
+    window.clearTimeout(autoExpandTimer);
+    autoExpandTimer = null;
+  }
+  autoExpandSessionId = null;
+}
+
+function clearDropState(): void {
+  dropState.value = null;
+  clearAutoExpand();
+}
+
+function onSessionDragEnter(session: SessionSummary): void {
+  if (!dndUi.dnd.active || collapsed.value || isExpanded(session.id)) return;
+  if (autoExpandSessionId === session.id) return;
+  clearAutoExpand();
+  autoExpandSessionId = session.id;
+  // Свёрнутая сессия раскрывается при наведении во время перетаскивания (FR-XFER-4).
+  autoExpandTimer = window.setTimeout(() => {
+    autoExpandTimer = null;
+    autoExpandSessionId = null;
+    if (dndUi.dnd.active && !isExpanded(session.id)) void toggleExpanded(session);
+  }, 300);
+}
+
+function onSessionDragLeave(event: DragEvent, session: SessionSummary): void {
+  const related = event.relatedTarget as Node | null;
+  const current = event.currentTarget as HTMLElement;
+  if (related && current.contains(related)) return;
+  if (autoExpandSessionId === session.id) clearAutoExpand();
+  if (dropState.value?.sessionId === session.id) dropState.value = null;
+}
+
+function setDrop(zone: DndZone, event: DragEvent): void {
+  if (!dndUi.dnd.active) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const copy = dndUi.copyModifier(event);
+  dropState.value = { sessionId: zone.sessionId, zone };
+  dndUi.setDropEffect(event, dndUi.checkDrop(zone, sessionData(zone.sessionId), copy));
+}
+
+function commitSidebarDrop(zone: DndZone, event: DragEvent): void {
+  if (!dndUi.dnd.active) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const copy = dndUi.copyModifier(event);
+  dndUi.commitDrop(zone, sessionData(zone.sessionId), copy);
+  clearDropState();
+  dndUi.endDrag();
+}
+
+function onSessionHeadDragOver(event: DragEvent, session: SessionSummary): void {
+  setDrop({ kind: 'session', sessionId: session.id }, event);
+}
+
+function onSessionHeadDrop(event: DragEvent, session: SessionSummary): void {
+  commitSidebarDrop({ kind: 'session', sessionId: session.id }, event);
+}
+
+function onTreeDragOver(event: DragEvent): void {
+  // Пустое место раскрытой сессии (включая отступы и заголовок «пусто») — конец верхнего уровня.
+  if (!dndUi.dnd.active) return;
+  const target = event.target as HTMLElement | null;
+  if (target && target.closest('.tree-link, .tree-group-head')) return;
+  const session = (event.currentTarget as HTMLElement).closest('.session');
+  const sessionId = session?.getAttribute('data-session-id');
+  if (sessionId) setDrop({ kind: 'session', sessionId }, event);
+}
+
+function onTreeDrop(event: DragEvent): void {
+  if (!dndUi.dnd.active) return;
+  const target = event.target as HTMLElement | null;
+  if (target && target.closest('.tree-link, .tree-group-head')) return;
+  const session = (event.currentTarget as HTMLElement).closest('.session');
+  const sessionId = session?.getAttribute('data-session-id');
+  if (sessionId) commitSidebarDrop({ kind: 'session', sessionId }, event);
+}
+
+function tabAnchorZone(sessionId: string, tabId: string, event: DragEvent): DndZone {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  return {
+    kind: event.clientY < rect.top + rect.height / 2 ? 'before' : 'after',
+    sessionId,
+    anchorId: tabId,
+  };
+}
+
+function groupAnchorZone(sessionId: string, groupId: string, event: DragEvent): DndZone {
+  // Края заголовка — вставка между элементами верхнего уровня, центр — в конец группы.
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  const rel = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5;
+  if (rel < 0.25) return { kind: 'before', sessionId, anchorId: groupId };
+  if (rel > 0.75) return { kind: 'after', sessionId, anchorId: groupId };
+  return { kind: 'group', sessionId, groupId };
+}
+
+function onTreeTabDragOver(event: DragEvent, sessionId: string, tabId: string): void {
+  setDrop(tabAnchorZone(sessionId, tabId, event), event);
+}
+
+function onTreeTabDrop(event: DragEvent, sessionId: string, tabId: string): void {
+  commitSidebarDrop(tabAnchorZone(sessionId, tabId, event), event);
+}
+
+function onTreeGroupDragOver(event: DragEvent, sessionId: string, groupId: string): void {
+  setDrop(groupAnchorZone(sessionId, groupId, event), event);
+}
+
+function onTreeGroupDrop(event: DragEvent, sessionId: string, groupId: string): void {
+  commitSidebarDrop(groupAnchorZone(sessionId, groupId, event), event);
+}
+
+function setDragTransfer(event: DragEvent, label: string): void {
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'copyMove';
+    event.dataTransfer.setData('text/plain', label);
+  }
+}
+
+function onTreeTabDragStart(event: DragEvent, sessionId: string, tab: TabRecord): void {
+  dndUi.startDrag(sessionData(sessionId), [tab.id]);
+  clearDropState();
+  setDragTransfer(event, tab.id);
+}
+
+function onTreeGroupDragStart(event: DragEvent, sessionId: string, group: TabGroup): void {
+  dndUi.startDrag(sessionData(sessionId), [], [group.id]);
+  clearDropState();
+  setDragTransfer(event, group.id);
+}
+
+function onTreeDragEnd(): void {
+  clearDropState();
+  dndUi.endDrag();
+}
+
+function dropClasses(sessionId: string, key: string): Record<string, boolean> {
+  const state = dropState.value;
+  if (!state || state.sessionId !== sessionId) return {};
+  const zone = state.zone;
+  const valid = dropValid(zone);
+  if ((zone.kind === 'before' || zone.kind === 'after') && zone.anchorId === key) {
+    return {
+      'drop-before': zone.kind === 'before',
+      'drop-after': zone.kind === 'after',
+      'drop-invalid': !valid,
+    };
+  }
+  if (zone.kind === 'group' && zone.groupId === key) {
+    return { 'drop-into': true, 'drop-invalid': !valid };
+  }
+  return {};
+}
+
+function sessionDropClasses(sessionId: string): Record<string, boolean> {
+  const state = dropState.value;
+  if (!state || state.sessionId !== sessionId || state.zone.kind !== 'session') return {};
+  return {
+    'drop-end': dropValid(state.zone),
+    'drop-end-invalid': !dropValid(state.zone),
+  };
+}
+
+function isTreeDragging(sessionId: string, id: string): boolean {
+  return dndUi.dnd.active && dndUi.dnd.sessionId === sessionId &&
+    (dndUi.dnd.tabIds.includes(id) || dndUi.dnd.groupIds.includes(id));
+}
+
+watch(
+  () => dndUi.dnd.active,
+  (active) => {
+    if (!active) clearDropState();
+  },
+);
 </script>
 
 <template>
@@ -247,12 +448,13 @@ async function commitEdit(session: SessionSummary): Promise<void> {
       </div>
     </form>
 
-    <div class="side-list" role="list">
+    <div class="side-list" role="list" @dragend="onTreeDragEnd">
       <div
         v-for="session in sessions"
         :key="session.id"
         class="session"
         role="listitem"
+        :data-session-id="session.id"
         :class="{
           'is-active': session.id === activeId,
           'is-viewed': session.id === viewedId,
@@ -263,10 +465,17 @@ async function commitEdit(session: SessionSummary): Promise<void> {
         tabindex="0"
         @click="onSessionClick(session)"
         @dblclick.prevent="onSessionDblClick(session)"
+        @dragenter="onSessionDragEnter(session)"
+        @dragleave="onSessionDragLeave($event, session)"
         @keydown.enter.prevent="onSessionClick(session)"
         @keydown.space.prevent="onSessionClick(session)"
       >
-        <div class="session-head">
+        <div
+          class="session-head"
+          :class="sessionDropClasses(session.id)"
+          @dragover="onSessionHeadDragOver($event, session)"
+          @drop="onSessionHeadDrop($event, session)"
+        >
           <template v-if="collapsed">
             <span class="session-initial">{{ initial(session.name) }}</span>
             <span v-if="session.id === activeId && diffCount > 0" class="session-dot" aria-hidden="true"></span>
@@ -341,6 +550,8 @@ async function commitEdit(session: SessionSummary): Promise<void> {
           class="session-tree"
           role="group"
           :aria-label="t.sessionTree"
+          @dragover="onTreeDragOver"
+          @drop="onTreeDrop"
         >
           <li v-if="treeDetails(session.id) === null && isLoading(session.id)" class="tree-loading">
             <span class="wt-muted">{{ t.loading }}</span>
@@ -350,8 +561,13 @@ async function commitEdit(session: SessionSummary): Promise<void> {
               <button
                 type="button"
                 class="tree-link"
+                :class="[dropClasses(session.id, tab.id), { 'is-dragging': isTreeDragging(session.id, tab.id) }]"
                 :title="tab.url"
+                draggable="true"
                 @click.stop="store.openRecord(tab.id)"
+                @dragstart="onTreeTabDragStart($event, session.id, tab)"
+                @dragover="onTreeTabDragOver($event, session.id, tab.id)"
+                @drop="onTreeTabDrop($event, session.id, tab.id)"
               >
                 <span class="tree-pin"></span>
                 <span class="tree-name">{{ tab.title }}</span>
@@ -366,10 +582,15 @@ async function commitEdit(session: SessionSummary): Promise<void> {
               <button
                 type="button"
                 class="tree-group-head"
+                :class="[dropClasses(session.id, group.id), { 'is-dragging': isTreeDragging(session.id, group.id) }]"
                 :aria-expanded="isTreeGroupExpanded(session.id, group.id)"
                 :title="isTreeGroupExpanded(session.id, group.id) ? t.groupCollapse : t.groupExpand"
+                draggable="true"
                 @click.stop="toggleTreeGroup(session.id, group.id)"
                 @dblclick.stop
+                @dragstart="onTreeGroupDragStart($event, session.id, group)"
+                @dragover="onTreeGroupDragOver($event, session.id, group.id)"
+                @drop="onTreeGroupDrop($event, session.id, group.id)"
               >
                 <span class="tree-group-chevron" aria-hidden="true">
                   {{ isTreeGroupExpanded(session.id, group.id) ? '▾' : '▸' }}
@@ -383,8 +604,13 @@ async function commitEdit(session: SessionSummary): Promise<void> {
                   :key="tab.id"
                   type="button"
                   class="tree-link"
+                  :class="[dropClasses(session.id, tab.id), { 'is-dragging': isTreeDragging(session.id, tab.id) }]"
                   :title="tab.url"
+                  draggable="true"
                   @click.stop="store.openRecord(tab.id)"
+                  @dragstart="onTreeTabDragStart($event, session.id, tab)"
+                  @dragover="onTreeTabDragOver($event, session.id, tab.id)"
+                  @drop="onTreeTabDrop($event, session.id, tab.id)"
                 >
                   <span class="tree-name">{{ tab.title }}</span>
                 </button>
@@ -398,8 +624,13 @@ async function commitEdit(session: SessionSummary): Promise<void> {
               <button
                 type="button"
                 class="tree-link"
+                :class="[dropClasses(session.id, tab.id), { 'is-dragging': isTreeDragging(session.id, tab.id) }]"
                 :title="tab.url"
+                draggable="true"
                 @click.stop="store.openRecord(tab.id)"
+                @dragstart="onTreeTabDragStart($event, session.id, tab)"
+                @dragover="onTreeTabDragOver($event, session.id, tab.id)"
+                @drop="onTreeTabDrop($event, session.id, tab.id)"
               >
                 <span class="tree-name">{{ tab.title }}</span>
               </button>
@@ -866,5 +1097,67 @@ async function commitEdit(session: SessionSummary): Promise<void> {
 .sidebar.is-collapsed .side-toggle {
   justify-content: center;
   padding: 0;
+}
+
+/* Подсветка зон сброса (FR-DND-4, FR-DND-6, FR-XFER-4) */
+.session-head.drop-end {
+  background: var(--wt-accent-soft);
+  box-shadow: inset 0 -2px 0 0 var(--wt-accent);
+}
+
+.session-head.drop-end-invalid {
+  background: var(--wt-danger-soft);
+  box-shadow: inset 0 -2px 0 0 var(--wt-danger);
+}
+
+.tree-link,
+.tree-group-head {
+  position: relative;
+}
+
+.tree-link.drop-before::before,
+.tree-link.drop-after::after,
+.tree-group-head.drop-before::before,
+.tree-group-head.drop-after::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  height: 2px;
+  background: var(--wt-accent);
+  pointer-events: none;
+}
+
+.tree-link.drop-before::before,
+.tree-group-head.drop-before::before {
+  top: -1px;
+}
+
+.tree-link.drop-after::after,
+.tree-group-head.drop-after::after {
+  bottom: -1px;
+}
+
+.tree-link.drop-invalid::before,
+.tree-link.drop-invalid::after,
+.tree-group-head.drop-invalid::before,
+.tree-group-head.drop-invalid::after {
+  background: var(--wt-danger);
+}
+
+.tree-group-head.drop-into {
+  background: var(--wt-accent-soft);
+  box-shadow: inset 2px 0 0 0 var(--wt-accent);
+}
+
+.tree-link.drop-invalid,
+.tree-group-head.drop-invalid {
+  background: var(--wt-danger-soft);
+}
+
+.tree-link.is-dragging,
+.tree-group-head.is-dragging {
+  opacity: 0.45;
 }
 </style>

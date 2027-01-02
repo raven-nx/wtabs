@@ -3,6 +3,7 @@
 
 import { computed, reactive } from 'vue';
 import type { MoveDirection, MovePosition, MoveRequest } from '../core/move';
+import type { TransferMode, TransferTarget } from '../core/transfer';
 import { formatExportJson, migrateExportToCurrent } from '../core/export-format';
 import type {
   ApplyReport,
@@ -19,6 +20,7 @@ import type {
   TabGroup,
   TabRecord,
   TrashBatch,
+  TransferReport,
   ViewConfig,
 } from '../core/types';
 import {
@@ -47,6 +49,7 @@ import {
   restoredToast,
   switchResultToast,
   t,
+  transferToast,
 } from './texts';
 import type { RpcEventName } from '../service/rpc';
 
@@ -624,9 +627,9 @@ export async function deleteTabs(ids: readonly string[]): Promise<void> {
   }
 }
 
-export async function duplicateTabs(ids: readonly string[]): Promise<void> {
+export async function duplicateTabs(ids: readonly string[], sessionIdOverride?: string): Promise<void> {
   if (ids.length === 0) return;
-  const sessionId = currentViewedId();
+  const sessionId = sessionIdOverride ?? currentViewedId();
   if (!sessionId) return;
   try {
     const created = await rpc.call<TabRecord[]>('duplicateTabs', { ids: [...ids], sessionId });
@@ -657,9 +660,9 @@ export async function activateRecord(id: string): Promise<void> {
 
 // ---------- Перемещение ----------
 
-export async function moveTabs(request: MoveRequest): Promise<void> {
+export async function moveTabs(request: MoveRequest, sessionIdOverride?: string): Promise<void> {
   if (request.ids.length === 0) return;
-  const sessionId = currentViewedId();
+  const sessionId = sessionIdOverride ?? currentViewedId();
   if (!sessionId) return;
   try {
     const report = await rpc.call<MoveReport>('moveTabs', { request, sessionId });
@@ -669,6 +672,45 @@ export async function moveTabs(request: MoveRequest): Promise<void> {
     } else if (report.skipped > 0) {
       toast('info', `Перемещено записей: ${report.moved}. Пропущено: ${report.skipped}.`);
     }
+  } catch (error) {
+    toast('error', errorText(error));
+  }
+}
+
+export interface TransferToSessionParams {
+  /** ID вкладок и групп исходной сессии. */
+  ids: readonly string[];
+  sessionId: string;
+  targetSessionId: string;
+  target: TransferTarget;
+}
+
+/**
+ * Перенос (`move`) или копирование (`copy`) записей/групп между сессиями через RPC
+ * `transferRecords`/`pasteTabs` (M5-05). Браузерные вкладки до Apply/switch не меняются.
+ */
+export async function transferToSession(
+  params: TransferToSessionParams,
+  mode: TransferMode,
+): Promise<void> {
+  if (params.ids.length === 0 || params.sessionId === params.targetSessionId) return;
+  try {
+    const method = mode === 'copy' ? 'pasteTabs' : 'transferRecords';
+    const report = await rpc.call<TransferReport>(method, {
+      mode,
+      ids: [...params.ids],
+      sessionId: params.sessionId,
+      targetSessionId: params.targetSessionId,
+      target: params.target,
+    });
+    await refreshSnapshot();
+    if (report.tabs === 0 && report.groups === 0) {
+      if (report.reason || report.skipped > 0) {
+        toast('info', report.reason ?? 'Записи пропущены.');
+      }
+      return;
+    }
+    toast('success', transferToast(report, mode === 'copy'));
   } catch (error) {
     toast('error', errorText(error));
   }

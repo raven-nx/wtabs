@@ -19,6 +19,7 @@ import type { TransferMode, TransferRequest, TransferTarget } from '../core/tran
 import { buildFlatOrder, isNewTabUrl, isOpenableUrl, isRestorableUrl, unrestorableReason } from '../core/plan';
 import { pullSession } from '../core/pull';
 import { computeDiff, matchSessionToLive } from '../core/reconcile';
+import { planAutoSave } from '../core/autosave';
 import { searchTabsAcrossSessions } from '../core/search';
 import type { SearchResult } from '../core/search';
 import { planTrashCleanup, tombstonesForBatch } from '../core/trash';
@@ -32,6 +33,7 @@ import { isGroupColor, isUiKit } from '../core/types';
 import type {
   ApplyReport,
   AutoSaveMissingPolicy,
+  AutoSaveResult,
   CaptureReport,
   ImportReport,
   LiveGroup,
@@ -241,8 +243,11 @@ export class WTabsService {
         return this.searchRecords(requireString(p.query, 'query'));
       case 'capture':
         return this.captureInternal();
-      case 'apply':
+      case 'apply': {
+        const settings = await repo.getSettings();
+        if (settings.autoSave) await this.autosaveInternal(false);
         return this.applyInternal(p.addNewLive === true);
+      }
       case 'createSession':
         return this.createSessionInternal(typeof p.name === 'string' ? p.name : undefined);
       case 'renameSession':
@@ -286,6 +291,18 @@ export class WTabsService {
         return this.updateView(asObject(p.patch), optionalSessionId(p));
       case 'updateSettings':
         return this.updateSettings(asObject(p.patch));
+      case 'autoSave': {
+        const uiAvailable = p.uiAvailable === true;
+        return this.autosaveInternal(uiAvailable);
+      }
+      case 'autoSaveResolve': {
+        const decision = p.decision === 'trash' ? 'trash' : 'keep';
+        const remember = Boolean(p.remember);
+        const pending = p.pending === true;
+        const sessionId = typeof p.sessionId === 'string' ? p.sessionId : undefined;
+        const missingIds = Array.isArray(p.missingIds) ? p.missingIds.filter((x): x is string => typeof x === 'string') : undefined;
+        return this.autosaveResolveInternal(decision, remember, pending, sessionId, missingIds);
+      }
       case 'exportData':
         return this.exportData(p.includeTrash !== false);
       case 'importData':
@@ -375,8 +392,14 @@ export class WTabsService {
       return { changed: false, sessionId: target.id, capture: null, apply: null };
     }
 
+    const settings = await repo.getSettings();
     let capture: CaptureReport | null = null;
-    if (saveCurrent) {
+    if (settings.autoSave) {
+      // Автосохранение главнее режимов ask/save-and-switch/switch-without-saving:
+      // диалог «Сохранить?» не показывается; новые/изменённые вкладки сохраняются,
+      // отсутствующие обрабатываются по политике (при ask — отложенный вопрос).
+      await this.autosaveInternal(false);
+    } else if (saveCurrent) {
       const current = await this.getActiveSession();
       if (current) capture = await this.captureInternal();
     }
@@ -468,6 +491,174 @@ export class WTabsService {
     }
     await repo.saveRuntime(runtime);
     return result.report;
+  }
+
+  // ---------- Автосохранение (M5-08) ----------
+
+  private async autosaveInternal(uiAvailable = false): Promise<AutoSaveResult> {
+    const session = await this.ensureActiveSession();
+    const { live, liveGroups, runtime } = await this.readLive();
+    const [tabs, groups, settings] = await Promise.all([
+      repo.getTabsBySession(session.id),
+      repo.getGroupsBySession(session.id),
+      repo.getSettings(),
+    ]);
+
+    const plan = planAutoSave({
+      session,
+      tabs,
+      groups,
+      live,
+      liveGroups,
+      bindings: runtime.bindings,
+      groupBindings: runtime.groupBindings,
+      ignoredNativeIds: this.orphanIdSet(runtime),
+      now: Date.now(),
+    });
+
+    if (plan.changed) {
+      const db = await getDb();
+      const tx = db.transaction(['sessions', 'tabs', 'groups'], 'readwrite');
+      void tx.objectStore('sessions').put(plan.session);
+      for (const tab of plan.tabs) void tx.objectStore('tabs').put(tab);
+      for (const group of plan.groups) void tx.objectStore('groups').put(group);
+      await tx.done;
+      await this.rebalanceSessionIfNeeded(session.id);
+    }
+
+    runtime.bindings = plan.bindings;
+    runtime.groupBindings = plan.groupBindings;
+    const liveIds = new Set(live.map((t) => t.nativeId));
+    for (const [recordId, nativeId] of Object.entries(runtime.orphanBindings)) {
+      if (!liveIds.has(nativeId)) delete runtime.orphanBindings[recordId];
+    }
+
+    const missingInfo = plan.missing.map((t) => ({ recordId: t.id, title: t.title, url: t.url }));
+
+    let trashed = 0;
+    const policy = settings.autoSaveMissingPolicy;
+    if (plan.missing.length > 0) {
+      if (policy === 'trash') {
+        if (plan.missingTrashBatch) {
+          await repo.putTrashBatch(plan.missingTrashBatch);
+          await this.pruneTrashInternal();
+        }
+        const db = await getDb();
+        const tx = db.transaction(['tabs'], 'readwrite');
+        for (const t of plan.missing) void tx.objectStore('tabs').delete(t.id);
+        await tx.done;
+        for (const t of plan.missing) delete runtime.bindings[t.id];
+        trashed = plan.missing.length;
+      } else if (policy === 'ask' && !uiAvailable) {
+        runtime.pendingAutoSavePrompt = {
+          sessionId: session.id,
+          missing: missingInfo,
+          createdAt: Date.now(),
+        };
+      }
+      // policy 'keep' и ask+uiAvailable: записи остаются, ничего не удаляем.
+    } else {
+      if (runtime.pendingAutoSavePrompt?.sessionId === session.id) {
+        runtime.pendingAutoSavePrompt = null;
+      }
+    }
+
+    if (plan.missing.length > 0 && policy === 'ask' && uiAvailable) {
+      if (runtime.pendingAutoSavePrompt?.sessionId === session.id) runtime.pendingAutoSavePrompt = null;
+    }
+
+    await repo.saveRuntime(runtime);
+
+    const deferred = !uiAvailable && policy === 'ask' && plan.missing.length > 0;
+    return {
+      changed: plan.changed,
+      added: plan.added.length,
+      updated: plan.updated.length,
+      missing: missingInfo,
+      trashed,
+      deferred,
+      policy,
+    };
+  }
+
+  private async autosaveResolveInternal(
+    decision: 'trash' | 'keep',
+    remember: boolean,
+    pending: boolean,
+    sessionId?: string,
+    missingIds?: string[],
+  ): Promise<{ trashed: number; kept: number }> {
+    let targetSessionId = sessionId;
+    const runtime = await repo.getRuntime();
+    if (pending || runtime.pendingAutoSavePrompt) {
+      targetSessionId = runtime.pendingAutoSavePrompt?.sessionId ?? targetSessionId;
+    }
+    if (!targetSessionId) {
+      const active = await repo.getActiveSessionId();
+      if (!active) throw new ServiceError('NO_ACTIVE_SESSION', 'Нет активной сессии');
+      targetSessionId = active;
+    }
+
+    const session = await repo.getSession(targetSessionId);
+    if (!session) throw new ServiceError('NOT_FOUND', 'Сессия не найдена');
+
+    if (remember) {
+      await repo.saveSettings({ autoSaveMissingPolicy: decision === 'trash' ? 'trash' : 'keep' });
+    }
+
+    // Пересчитываем отсутствующие записи текущего состояния.
+    const { live, liveGroups } = await this.readLive();
+    const [tabs, groups] = await Promise.all([
+      repo.getTabsBySession(session.id),
+      repo.getGroupsBySession(session.id),
+    ]);
+    const plan = planAutoSave({
+      session,
+      tabs,
+      groups,
+      live,
+      liveGroups,
+      bindings: runtime.bindings,
+      groupBindings: runtime.groupBindings,
+      ignoredNativeIds: this.orphanIdSet(runtime),
+      now: Date.now(),
+    });
+
+    let missing = plan.missing;
+    if (missingIds && missingIds.length > 0) {
+      const set = new Set(missingIds);
+      missing = missing.filter((t) => set.has(t.id));
+    }
+
+    let trashed = 0;
+    if (decision === 'trash' && missing.length > 0) {
+      // собрать пакет корзины из отсутствующих
+      const ts = Date.now();
+      const batchTabs = missing.map((t) => ({ ...t }));
+      const batch: TrashBatch = {
+        id: newId(),
+        createdAt: ts,
+        label: `Удалены автосохранением (${tabsLabel(missing.length)})`,
+        originSessionId: session.id,
+        originSessionName: session.name,
+        groups: [],
+        tabs: batchTabs,
+      };
+      await repo.putTrashBatch(batch);
+      await this.pruneTrashInternal();
+      const db = await getDb();
+      const tx = db.transaction(['tabs'], 'readwrite');
+      for (const t of missing) void tx.objectStore('tabs').delete(t.id);
+      await tx.done;
+      for (const t of missing) delete runtime.bindings[t.id];
+      trashed = missing.length;
+    }
+
+    // очистить отложенный вопрос
+    runtime.pendingAutoSavePrompt = null;
+    await repo.saveRuntime(runtime);
+
+    return { trashed, kept: decision === 'keep' ? missing.length : 0 };
   }
 
   // ---------- Apply ----------

@@ -109,7 +109,7 @@ MV3 Service Worker может быть выгружен в любой момен
 | `transferRecords` | *(M5-05, реализовано)* перенос (`mode: 'move'`) или копирование (`mode: 'copy'`) вкладок и групп между сессиями: `ids`, `sessionId` (источник, по умолчанию активная), `targetSessionId`, `target` (`top`/`group` с `position: 'start' \| 'end'`, `before`/`after` с `anchorId`), `mode`; одна readwrite-транзакция IDB вместе с перебалансировкой целевой сессии; браузерные API не вызываются |
 | `pasteTabs` | *(M5-05, реализовано)* копирование записей и групп между сессиями: те же параметры, что у `transferRecords`, режим принудительно `copy` (новые ID, без привязок к браузеру) |
 | `duplicateTabs`, `duplicateGroup` | Дублирование записей и групп одной readwrite-транзакцией IDB в любой сессии (M5-04, реализовано); `duplicateTabs` принимает `ids` и `sessionId`, `duplicateGroup` — `groupId`; runtime не меняется, копии привязок не получают |
-| `autoSave`, `autoSaveResolve` | *(M5-08)* запуск автосохранения активной сессии и разрешение отложенного вопроса об отсутствующих вкладках |
+| `autoSave`, `autoSaveResolve` | *(M5-08, реализовано)* `autoSave({ uiAvailable? })` → `AutoSaveResult` (changed/added/updated/missing/trashed/deferred/policy); `autoSaveResolve({ decision, remember?, pending?, sessionId?, missingIds? })` → `{ trashed, kept }` |
 | `reorderSessions` | *(M2)* порядок сессий |
 
 После успешного выполнения мутирующего метода фон рассылает событие `state-changed`.
@@ -845,7 +845,7 @@ M5-08 и M5-09 — план. Схема IndexedDB не меняется, миг�
     изменился `sortKey` (`orderChanged`). При `changed = false` `session.updatedAt` и
     `session.lastCapturedAt` сохраняют прежние значения, повторный запуск на результате первого
     без изменений браузера — no-op (идемпотентность).
-- **Триггеры (M5-08, план):** при `autoSave = true` — перед явным `switchSession` и перед Apply
+- **Триггеры (M5-08, реализовано):** при `autoSave = true` — перед явным `switchSession` и перед Apply
   активной сессии. Автосохранение главнее режимов `sessionSwitchMode` — диалог «Сохранить?» не
   показывается. Смена просматриваемой сессии, ручной Pull и операции в неактивной сессии
   автосохранение не запускают.

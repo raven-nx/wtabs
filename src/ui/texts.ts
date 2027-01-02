@@ -43,6 +43,12 @@ export const SWITCH_MODE_LABELS: Record<LocalSettings['sessionSwitchMode'], stri
   'switch-without-saving': 'Переключаться без сохранения',
 };
 
+export const AUTO_SAVE_MISSING_POLICY_LABELS: Record<LocalSettings['autoSaveMissingPolicy'], string> = {
+  ask: 'Спрашивать',
+  trash: 'В корзину',
+  keep: 'Оставить как не открытые',
+};
+
 export const THEME_LABELS: Record<LocalSettings['theme'], string> = {
   system: 'Как в системе',
   light: 'Светлая',
@@ -228,6 +234,10 @@ export const t = {
   sectionAppearance: 'Внешний вид',
   sectionSessions: 'Сессии',
   sectionApply: 'Применение',
+  sectionAutoSave: 'Автосохранение',
+  autoSaveLabel: 'Автосохранять активную сессию перед переключением/применением',
+  autoSavePolicyLabel: 'Если вкладки нет в браузере',
+  autoSaveMissingTitle: 'вкладок нет в браузере',
   sectionData: 'Данные',
   themeLabel: 'Тема',
   kitLabel: 'UI-кит',

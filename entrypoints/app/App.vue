@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { LocalSettings } from '../../src/core/types';
 import ApplyDialog from '../../src/ui/components/ApplyDialog.vue';
+import AutoSaveMissingDialog from '../../src/ui/components/AutoSaveMissingDialog.vue';
 import ApplyReportDialog from '../../src/ui/components/ApplyReportDialog.vue';
 import ConfirmDialog from '../../src/ui/components/ConfirmDialog.vue';
 import ImportDialog from '../../src/ui/components/ImportDialog.vue';
@@ -378,6 +379,7 @@ onBeforeUnmount(() => {
 
     <SwitchDialog />
     <ApplyDialog />
+    <AutoSaveMissingDialog />
     <ApplyReportDialog />
     <ImportDialog />
     <ConfirmDialog />

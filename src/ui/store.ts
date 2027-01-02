@@ -7,6 +7,7 @@ import type { TransferMode, TransferTarget } from '../core/transfer';
 import { formatExportJson, migrateExportToCurrent } from '../core/export-format';
 import type {
   ApplyReport,
+  AutoSaveResult,
   CaptureReport,
   ExportFile,
   ImportReport,
@@ -68,6 +69,7 @@ export interface Toast {
 export type Dialog =
   | { kind: 'switch'; targetId: string }
   | { kind: 'apply' }
+  | { kind: 'autosave-missing'; missing: Array<{ recordId: string; title: string; url: string }>; pending?: boolean; sessionId?: string; remember?: boolean }
   | { kind: 'apply-report'; title: string; report: ApplyReport; note?: string }
   | { kind: 'import'; file: ExportFile; fileName: string }
   | {
@@ -94,6 +96,8 @@ interface UiState {
   anchorId: string | null;
   search: string;
   dialog: Dialog | null;
+  pendingAutoSaveSwitch: string | null;
+  pendingAutoSaveApply: boolean;
   trashOpen: boolean;
   /** Пакеты корзины; null — ещё не загружены (ленивая загрузка через RPC `getTrash`). */
   trashBatches: TrashBatch[] | null;
@@ -120,6 +124,8 @@ export const state = reactive<UiState>({
   anchorId: null,
   search: '',
   dialog: null,
+  pendingAutoSaveSwitch: null,
+  pendingAutoSaveApply: false,
   trashOpen: false,
   trashBatches: null,
   trashLoading: false,
@@ -445,6 +451,23 @@ export function requestApply(): void {
     toast('info', 'Всё совпадает — применять нечего.');
     return;
   }
+  const autoSave = snap.settings.autoSave;
+  if (autoSave) {
+    void (async () => {
+      try {
+        const res = await rpc.call<AutoSaveResult>('autoSave', { uiAvailable: true });
+        if (res.missing && res.missing.length > 0 && snap.settings.autoSaveMissingPolicy === 'ask') {
+          state.pendingAutoSaveApply = true;
+          state.dialog = { kind: 'autosave-missing', missing: res.missing };
+          return;
+        }
+        await runApply(false);
+      } catch (e) {
+        toast('error', errorText(e));
+      }
+    })();
+    return;
+  }
   if (snap.settings.confirmApply) {
     state.applyAddNewLive = true;
     state.dialog = { kind: 'apply' };
@@ -509,6 +532,24 @@ export function requestSwitchSession(sessionId: string): void {
   const target = snap.sessions.find((s) => s.id === sessionId);
   if (!target) {
     toast('error', 'Сессия не найдена.');
+    return;
+  }
+  const autoSave = snap.settings.autoSave;
+  if (autoSave) {
+    void (async () => {
+      try {
+        const res = await rpc.call<AutoSaveResult>('autoSave', { uiAvailable: true });
+        if (res.missing && res.missing.length > 0 && snap.settings.autoSaveMissingPolicy === 'ask') {
+          state.dialog = { kind: 'autosave-missing', missing: res.missing };
+          // после решения вызовет autoSaveResolve и runSwitch
+          state.pendingAutoSaveSwitch = sessionId;
+          return;
+        }
+        await runSwitch(sessionId, false);
+      } catch (e) {
+        toast('error', errorText(e));
+      }
+    })();
     return;
   }
   const mode = snap.settings.sessionSwitchMode;
@@ -919,7 +960,30 @@ export async function confirmDialog(): Promise<void> {
 }
 
 export function closeDialog(): void {
+  // Esc/закрытие = «Оставить как не открытые»
+  const d = state.dialog;
+  if (d && d.kind === 'autosave-missing') {
+    void resolveAutoSaveMissing('keep', false);
+    return;
+  }
   state.dialog = null;
+}
+
+export async function resolveAutoSaveMissing(decision: 'trash' | 'keep', remember: boolean): Promise<void> {
+  const d = state.dialog;
+  const missing = d && d.kind === 'autosave-missing' ? d.missing : [];
+  state.dialog = null;
+  const target = state.pendingAutoSaveSwitch;
+  state.pendingAutoSaveSwitch = null;
+  const apply = state.pendingAutoSaveApply;
+  state.pendingAutoSaveApply = false;
+  try {
+    await rpc.call('autoSaveResolve', { decision, remember, missingIds: missing.map((m) => m.recordId) });
+    if (target) await runSwitch(target, false);
+    else if (apply) await runApply(false);
+  } catch (error) {
+    toast('error', errorText(error));
+  }
 }
 
 // ---------- Вид и настройки ----------

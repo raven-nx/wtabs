@@ -12,8 +12,12 @@ export const DEFAULT_SETTINGS: LocalSettings = {
   includeTrashInExport: true,
   compressExport: false,
   prettyExport: true,
+  autoSave: false,
+  autoSaveMissingPolicy: 'ask',
 };
 
 export const APP_VERSION = '0.3.0';
 
 export const SESSION_SWITCH_MODES = ['ask', 'save-and-switch', 'switch-without-saving'] as const;
+
+export const AUTO_SAVE_MISSING_POLICIES = ['ask', 'trash', 'keep'] as const;

@@ -10,7 +10,7 @@ import type { ImportReport, LocalSettings, Snapshot, TrashBatch } from '../src/c
 import { WTabsService } from '../src/service/service';
 import * as repo from '../src/storage/repositories';
 import { decodeBackupBytes, gzipBytes, isGzipBytes, isGzipSupported } from '../src/ui/export-bytes';
-import { resetBrowserStorage } from './fake-browser';
+import { browser, resetBrowserStorage } from './fake-browser';
 import { FakeAdapter } from './fake-adapter';
 import { makeSession, makeTab } from './helpers';
 
@@ -123,6 +123,68 @@ describe('настройки: UI-киты', () => {
       patch: { uiKit: 'neon' },
     })) as LocalSettings;
     expect(ignored.uiKit).toBe('unified');
+  });
+});
+
+describe('настройки: автосохранение (M5-07, FR-AUTO-1)', () => {
+  beforeEach(() => {
+    resetBrowserStorage();
+  });
+
+  it('по умолчанию autoSave=false, autoSaveMissingPolicy=ask; saveSettings валидирует значения', async () => {
+    const defaults = await repo.getSettings();
+    expect(defaults.autoSave).toBe(false);
+    expect(defaults.autoSaveMissingPolicy).toBe('ask');
+
+    await repo.saveSettings({ autoSave: true, autoSaveMissingPolicy: 'trash' });
+    expect((await repo.getSettings()).autoSave).toBe(true);
+    expect((await repo.getSettings()).autoSaveMissingPolicy).toBe('trash');
+
+    for (const policy of ['ask', 'trash', 'keep'] as const) {
+      await repo.saveSettings({ autoSaveMissingPolicy: policy });
+      expect((await repo.getSettings()).autoSaveMissingPolicy).toBe(policy);
+    }
+
+    await repo.saveSettings({
+      autoSave: 'да' as unknown as boolean,
+      autoSaveMissingPolicy: 'delete' as unknown as LocalSettings['autoSaveMissingPolicy'],
+    });
+    expect((await repo.getSettings()).autoSave).toBe(false);
+    expect((await repo.getSettings()).autoSaveMissingPolicy).toBe('ask');
+  });
+
+  it('RPC updateSettings сохраняет настройки в storage.local, они переживают новый экземпляр сервиса', async () => {
+    const service = new WTabsService(new FakeAdapter());
+    const updated = (await service.handle('updateSettings', {
+      patch: { autoSave: true, autoSaveMissingPolicy: 'keep' },
+    })) as LocalSettings;
+    expect(updated.autoSave).toBe(true);
+    expect(updated.autoSaveMissingPolicy).toBe('keep');
+
+    const raw = await browser.storage.local.get('settings');
+    expect(raw.settings).toMatchObject({ autoSave: true, autoSaveMissingPolicy: 'keep' });
+
+    // «Перезапуск»: новый экземпляр сервиса читает те же данные storage.local.
+    const restarted = new WTabsService(new FakeAdapter());
+    const snap = (await restarted.handle('getSnapshot')) as Snapshot;
+    expect(snap.settings.autoSave).toBe(true);
+    expect(snap.settings.autoSaveMissingPolicy).toBe('keep');
+
+    const ignored = (await restarted.handle('updateSettings', {
+      patch: { autoSave: 'yes', autoSaveMissingPolicy: 'permanent-delete' },
+    })) as LocalSettings;
+    expect(ignored.autoSave).toBe(true);
+    expect(ignored.autoSaveMissingPolicy).toBe('keep');
+  });
+
+  it('autoSave и autoSaveMissingPolicy не попадают в экспорт', async () => {
+    await repo.saveSettings({ autoSave: true, autoSaveMissingPolicy: 'trash' });
+    const service = new WTabsService(new FakeAdapter());
+    const file = (await service.handle('exportData', { includeTrash: false })) as ExportFileV2;
+    expect(file.schemaVersion).toBe(2);
+    const serialized = formatExportJson(file, false);
+    expect(serialized).not.toContain('autoSave');
+    expect(serialized).not.toContain('autoSaveMissingPolicy');
   });
 });
 

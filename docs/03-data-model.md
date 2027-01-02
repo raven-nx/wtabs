@@ -381,10 +381,11 @@ const DEFAULT_SETTINGS: LocalSettings = {
 неизвестное значение при чтении сбрасывается в `flat`, `updateSettings` принимает только id из
 списка. Схема IndexedDB и формат экспорта не меняются.
 
-`autoSave` и `autoSaveMissingPolicy` (M5-07) — локальные настройки автосохранения активной
-сессии: в файл резервной копии не попадают, на `schemaVersion` и структуру формата не влияют,
-миграция IndexedDB не требуется. `autoSave` санитизируется как boolean (по умолчанию `false`),
-`autoSaveMissingPolicy` — только `'ask' | 'trash' | 'keep'` (по умолчанию `'ask'`).
+`autoSave` и `autoSaveMissingPolicy` (M5-07, реализовано) — локальные настройки автосохранения
+активной сессии: в файл резервной копии не попадают, на `schemaVersion` и структуру формата не
+влияют, миграция IndexedDB не требуется. `autoSave` санитизируется как boolean (по умолчанию
+`false`), `autoSaveMissingPolicy` — только `'ask' | 'trash' | 'keep'` (по умолчанию `'ask'`);
+RPC `updateSettings` принимает для них только валидные значения, неверные игнорирует.
 
 `viewedSessionId` (M5-01) — **не** поле БД и не ключ `storage.local`/`storage.session`: это
 локальное состояние UI-стора (какая сессия открыта на просмотр). В `storage.local` по-прежнему

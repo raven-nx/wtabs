@@ -14,6 +14,7 @@ import { rpc } from '../../src/ui/rpc-client';
 import { openAppPage } from '../../src/ui/navigation';
 import { errorText, state, toast, viewedGroups, viewedTabs } from '../../src/ui/store';
 import * as store from '../../src/ui/store';
+import AutoSaveMissingDialog from '../../src/ui/components/AutoSaveMissingDialog.vue';
 import { t } from '../../src/ui/texts';
 import { APP_VERSION } from '../../src/shared/defaults';
 
@@ -280,8 +281,20 @@ function onSessionSelect(event: Event): void {
   void store.viewSession(targetId);
 }
 
-onMounted(() => {
-  void store.init();
+onMounted(async () => {
+  await store.init();
+  const s = state.snapshot;
+  if (!s || !s.settings.autoSave) return;
+  try {
+    const res = await rpc.call<{ missing: Array<{ recordId: string; title: string; url: string }> }>('autoSave', {
+      uiAvailable: true,
+    });
+    if (res.missing && res.missing.length > 0 && s.settings.autoSaveMissingPolicy === 'ask') {
+      state.dialog = { kind: 'autosave-missing', missing: res.missing };
+    }
+  } catch (error) {
+    toast('error', errorText(error));
+  }
 });
 </script>
 
@@ -464,6 +477,8 @@ onMounted(() => {
           </template>
         </div>
     </template>
+
+    <AutoSaveMissingDialog />
 
     <div v-if="state.toasts.length > 0" class="toasts" aria-live="polite">
       <div

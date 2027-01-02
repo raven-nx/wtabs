@@ -7,6 +7,7 @@ import { isGzipSupported } from '../export-bytes';
 import { state } from '../store';
 import * as store from '../store';
 import {
+  AUTO_SAVE_MISSING_POLICY_LABELS,
   DISPLAY_LABELS,
   EXPORT_FORMAT_LABELS,
   KIT_HINTS,
@@ -15,6 +16,7 @@ import {
   THEME_LABELS,
   t,
 } from '../texts';
+import { AUTO_SAVE_MISSING_POLICIES } from '../../shared/defaults';
 import type { ExportFormat } from '../texts';
 
 const settings = computed<LocalSettings | null>(() => state.snapshot?.settings ?? null);
@@ -24,6 +26,7 @@ const gzipSupported = isGzipSupported();
 const THEMES: ReadonlyArray<LocalSettings['theme']> = ['system', 'light', 'dark'];
 const KITS = UI_KITS;
 const SWITCH_MODES = Object.keys(SWITCH_MODE_LABELS) as Array<LocalSettings['sessionSwitchMode']>;
+const AUTO_SAVE_POLICIES = AUTO_SAVE_MISSING_POLICIES;
 const EXPORT_FORMATS: ReadonlyArray<ExportFormat> = ['pretty', 'compact'];
 const exportFormat = computed<ExportFormat>(() =>
   settings.value?.prettyExport === false ? 'compact' : 'pretty',
@@ -51,6 +54,16 @@ function onDisplayChange(event: Event): void {
 
 function onConfirmApplyChange(event: Event): void {
   void store.updateSettings({ confirmApply: (event.target as HTMLInputElement).checked });
+}
+
+function onAutoSaveChange(event: Event): void {
+  void store.updateSettings({ autoSave: (event.target as HTMLInputElement).checked });
+}
+
+function onAutoSavePolicyChange(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value;
+  const policy = AUTO_SAVE_POLICIES.find((p) => p === value);
+  if (policy) void store.updateSettings({ autoSaveMissingPolicy: policy });
 }
 
 function onIncludeTrashChange(event: Event): void {
@@ -155,6 +168,26 @@ async function onFileChange(event: Event): Promise<void> {
             <span>{{ t.confirmApplyLabel }}</span>
           </label>
           <div class="hint wt-muted">{{ t.confirmApplyHint }}</div>
+        </section>
+
+        <section class="section">
+          <h3 class="section-title">{{ t.sectionAutoSave }}</h3>
+          <label class="wt-check">
+            <input
+              type="checkbox"
+              :checked="settings.autoSave"
+              @change="onAutoSaveChange"
+            />
+            <span>{{ t.autoSaveLabel }}</span>
+          </label>
+          <label class="field">
+            <span class="row-label">{{ t.autoSavePolicyLabel }}</span>
+            <select class="wt-select" :value="settings.autoSaveMissingPolicy" @change="onAutoSavePolicyChange">
+              <option v-for="policy in AUTO_SAVE_POLICIES" :key="policy" :value="policy">
+                {{ AUTO_SAVE_MISSING_POLICY_LABELS[policy] }}
+              </option>
+            </select>
+          </label>
         </section>
 
         <section class="section">

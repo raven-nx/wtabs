@@ -501,7 +501,7 @@ Read-only RPC `getSessionDetails(sessionId)` возвращает состав �
   "format": "wtabs-backup",
   "schemaVersion": 2,
   "exportedAt": 1790000000000,
-  "appVersion": "0.3.0",
+  "appVersion": "0.4.0",
   "meta": {
     "includeTrash": true,
     "counts": {

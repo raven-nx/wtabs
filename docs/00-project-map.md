@@ -12,7 +12,7 @@
 - WXT + Vue 3 + TypeScript + Vite; IndexedDB через `idb`; порядок — `fractional-indexing`.
 - MV3; Chrome/Chromium — основная сборка, Firefox — дополнительная; без сети и бэкенда.
 - Node.js 20+.
-- Версия: `0.3.0` — источник `package.json`, дублируется в `APP_VERSION` (`src/shared/defaults.ts`).
+- Версия: `0.4.0` — источник `package.json`, дублируется в `APP_VERSION` (`src/shared/defaults.ts`).
 
 | Команда | Что делает |
 |---|---|

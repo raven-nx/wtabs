@@ -16,7 +16,7 @@ export const DEFAULT_SETTINGS: LocalSettings = {
   autoSaveMissingPolicy: 'ask',
 };
 
-export const APP_VERSION = '0.3.0';
+export const APP_VERSION = '0.4.0';
 
 export const SESSION_SWITCH_MODES = ['ask', 'save-and-switch', 'switch-without-saving'] as const;
 

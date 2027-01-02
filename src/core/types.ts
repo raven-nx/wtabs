@@ -192,6 +192,12 @@ export interface LocalSettings {
 export type SessionSwitchMode = LocalSettings['sessionSwitchMode'];
 export type AutoSaveMissingPolicy = LocalSettings['autoSaveMissingPolicy'];
 
+export interface PendingAutoSavePrompt {
+  sessionId: string;
+  missing: Array<{ recordId: string; title: string; url: string }>;
+  createdAt: number;
+}
+
 export interface RuntimeState {
   managedWindowId: number | null;
   /** recordId → native tab id */
@@ -200,6 +206,18 @@ export interface RuntimeState {
   groupBindings: Record<string, number>;
   /** recordId → native tab id для удалённых записей, чьи реальные вкладки ещё открыты */
   orphanBindings: Record<string, number>;
+  /** M5-08: отложенный вопрос автосохранения (ui не мог показать диалог сразу). */
+  pendingAutoSavePrompt?: PendingAutoSavePrompt | null;
+}
+
+export interface AutoSaveResult {
+  changed: boolean;
+  added: number;
+  updated: number;
+  missing: Array<{ recordId: string; title: string; url: string }>;
+  trashed: number;
+  deferred: boolean;
+  policy: AutoSaveMissingPolicy;
 }
 
 export interface Snapshot {

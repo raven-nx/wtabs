@@ -174,7 +174,7 @@ export async function setActiveSessionId(id: string | null): Promise<void> {
 // --- Runtime (chrome.storage.session) ---
 
 export function emptyRuntime(): RuntimeState {
-  return { managedWindowId: null, bindings: {}, groupBindings: {}, orphanBindings: {} };
+  return { managedWindowId: null, bindings: {}, groupBindings: {}, orphanBindings: {}, pendingAutoSavePrompt: null };
 }
 
 function sanitizeRuntime(raw: unknown): RuntimeState {
@@ -188,11 +188,25 @@ function sanitizeRuntime(raw: unknown): RuntimeState {
     }
     return out;
   };
+  const pending = src.pendingAutoSavePrompt;
+  const sanitizedPending =
+    pending && typeof pending === 'object' && typeof (pending as { sessionId?: unknown }).sessionId === 'string'
+      ? {
+          sessionId: (pending as { sessionId: string }).sessionId,
+          missing: Array.isArray((pending as { missing?: unknown }).missing)
+            ? (pending as { missing: Array<{ recordId: string; title: string; url: string }> }).missing.filter(
+                (m) => m && typeof m.recordId === 'string' && typeof m.title === 'string' && typeof m.url === 'string',
+              )
+            : [],
+          createdAt: typeof (pending as { createdAt?: unknown }).createdAt === 'number' ? (pending as { createdAt: number }).createdAt : Date.now(),
+        }
+      : null;
   return {
     managedWindowId: typeof src.managedWindowId === 'number' ? src.managedWindowId : null,
     bindings: numericRecord(src.bindings),
     groupBindings: numericRecord(src.groupBindings),
     orphanBindings: numericRecord(src.orphanBindings),
+    pendingAutoSavePrompt: sanitizedPending,
   };
 }
 

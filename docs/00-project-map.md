@@ -59,6 +59,7 @@ Service Worker (entrypoints/background.ts → src/service)
 | `src/core/transfer.ts` | План переноса/копирования вкладок и групп между сессиями (`planTransfer`) (M5-05) |
 | `src/core/dnd.ts` | Валидация drop-зон и преобразование в цели `transferRecords`/`moveTabs` (`isValidDndDrop`, `zoneContainer`, `zoneToTransferTarget`, `zoneToMoveRequest`) (M5-06) |
 | `src/core/rebalance.ts` | План перебалансировки `sortKey` по контейнерам сессии (`planSessionRebalance`) |
+| `src/core/autosave.ts` | Чистый план автосохранения активной сессии (`planAutoSave` → `AutoSavePlan`): новые/обновлённые/отсутствующие вкладки, пересборка `sortKey` как в Pull, пакет корзины `missingTrashBatch` «Удалены автосохранением», пустые группы остаются, идемпотентность (`changed`); запись в БД и политика — сервис (M5-08) |
 | `src/core/selection.ts` | Выделение: клик, диапазон, инверсия, рамка |
 | `src/core/import.ts` | Валидация и нормализация импорта (`normalizeExportFile`, лимиты) |
 | `src/core/export-format.ts` | Конверт экспорта v2, миграция v1→v2, `formatExportJson` |
@@ -68,7 +69,7 @@ Service Worker (entrypoints/background.ts → src/service)
 | `src/browser/adapter.ts` | `BrowserAdapter`/`ChromiumAdapter`, `capabilities`, события вкладок |
 | `src/service/rpc.ts` | Типы RPC-протокола, коды ошибок, read-only методы |
 | `src/service/service.ts` | `WTabsService`: очередь, `dispatch`, Pull/Apply, корзина, экспорт/импорт |
-| `src/shared/defaults.ts` | Настройки по умолчанию, `APP_VERSION`, режимы переключения |
+| `src/shared/defaults.ts` | Настройки по умолчанию (`DEFAULT_SETTINGS`, включая `autoSave`/`autoSaveMissingPolicy`), `APP_VERSION`, режимы переключения (`SESSION_SWITCH_MODES`, `AUTO_SAVE_MISSING_POLICIES`) |
 | `src/ui/rpc-client.ts` | Порт к SW, запросы/таймауты, авто-переподключение, события |
 | `src/ui/store.ts` | Единый реактивный стор и экшены (обёртки над RPC) |
 | `src/ui/dnd.ts` | Общее состояние drag&drop между панелью и сайдбаром, маршрутизация сброса в RPC (M5-06) |

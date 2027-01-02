@@ -183,9 +183,14 @@ export interface LocalSettings {
   compressExport: boolean;
   /** Форматировать JSON резервной копии с отступами (локальная настройка, не экспортируется). */
   prettyExport: boolean;
+  /** Автосохранение активной сессии (локальная настройка, не экспортируется). */
+  autoSave: boolean;
+  /** Что делать с вкладками, отсутствующими в браузере при автосохранении. */
+  autoSaveMissingPolicy: 'ask' | 'trash' | 'keep';
 }
 
 export type SessionSwitchMode = LocalSettings['sessionSwitchMode'];
+export type AutoSaveMissingPolicy = LocalSettings['autoSaveMissingPolicy'];
 
 export interface RuntimeState {
   managedWindowId: number | null;

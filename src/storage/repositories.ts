@@ -10,7 +10,7 @@ import type {
   Tombstone,
   TrashBatch,
 } from '../core/types';
-import { DEFAULT_SETTINGS, SESSION_SWITCH_MODES } from '../shared/defaults';
+import { AUTO_SAVE_MISSING_POLICIES, DEFAULT_SETTINGS, SESSION_SWITCH_MODES } from '../shared/defaults';
 import { getDb } from './db';
 
 // --- Доменные репозитории (IndexedDB) ---
@@ -140,6 +140,12 @@ function sanitizeSettings(raw: unknown): LocalSettings {
       typeof src.compressExport === 'boolean' ? src.compressExport : DEFAULT_SETTINGS.compressExport,
     prettyExport:
       typeof src.prettyExport === 'boolean' ? src.prettyExport : DEFAULT_SETTINGS.prettyExport,
+    autoSave: typeof src.autoSave === 'boolean' ? src.autoSave : DEFAULT_SETTINGS.autoSave,
+    autoSaveMissingPolicy:
+      typeof src.autoSaveMissingPolicy === 'string' &&
+      (AUTO_SAVE_MISSING_POLICIES as readonly string[]).includes(src.autoSaveMissingPolicy)
+        ? (src.autoSaveMissingPolicy as LocalSettings['autoSaveMissingPolicy'])
+        : DEFAULT_SETTINGS.autoSaveMissingPolicy,
   };
 }
 

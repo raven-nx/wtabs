@@ -31,6 +31,7 @@ import type { ExportFileV2 } from '../core/export-format';
 import { isGroupColor, isUiKit } from '../core/types';
 import type {
   ApplyReport,
+  AutoSaveMissingPolicy,
   CaptureReport,
   ImportReport,
   LiveGroup,
@@ -89,6 +90,10 @@ function tabsLabel(n: number): string {
 
 function isSessionSwitchMode(value: unknown): value is SessionSwitchMode {
   return value === 'ask' || value === 'save-and-switch' || value === 'switch-without-saving';
+}
+
+function isAutoSaveMissingPolicy(value: unknown): value is AutoSaveMissingPolicy {
+  return value === 'ask' || value === 'trash' || value === 'keep';
 }
 
 function optionalSessionId(p: Record<string, unknown>): string | undefined {
@@ -1391,6 +1396,10 @@ export class WTabsService {
     if (typeof p.includeTrashInExport === 'boolean') patch.includeTrashInExport = p.includeTrashInExport;
     if (typeof p.compressExport === 'boolean') patch.compressExport = p.compressExport;
     if (typeof p.prettyExport === 'boolean') patch.prettyExport = p.prettyExport;
+    if (typeof p.autoSave === 'boolean') patch.autoSave = p.autoSave;
+    if (isAutoSaveMissingPolicy(p.autoSaveMissingPolicy)) {
+      patch.autoSaveMissingPolicy = p.autoSaveMissingPolicy;
+    }
     return repo.saveSettings(patch);
   }
 

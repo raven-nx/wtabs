@@ -8,6 +8,7 @@ import type {
   ImportReport,
   LocalSettings,
   TabRecord,
+  TransferReport,
 } from '../core/types';
 
 export function plural(n: number, one: string, few: string, many: string): string {
@@ -467,6 +468,18 @@ export function duplicatedTabsToast(n: number): string {
 
 export function duplicatedGroupToast(name: string, tabs: number): string {
   return `Дубликат группы «${name}» создан (${recordsCount(tabs)}).`;
+}
+
+/** Тост после переноса или копирования записей/групп между сессиями (FR-XFER-4). */
+export function transferToast(report: TransferReport, copy: boolean): string {
+  const verb = copy ? 'Скопировано' : 'Перенесено';
+  const parts: string[] = [];
+  if (report.tabs > 0) parts.push(tabsCount(report.tabs));
+  if (report.groups > 0) parts.push(groupsCount(report.groups));
+  let text = `${verb}: ${parts.join(', ')}.`;
+  if (report.skipped > 0) text += ` Пропущено: ${report.skipped}.`;
+  if (copy) text += ' Вкладки браузера не изменены.';
+  return text;
 }
 
 export function restoredToast(n: number): string {

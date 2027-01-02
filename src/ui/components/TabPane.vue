@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { isValidDndDrop } from '../../core/dnd';
+import type { DndSessionData, DndZone } from '../../core/dnd';
 import { isMarqueeTooSmall, marqueeSelect, normalizeRect } from '../../core/selection';
 import type { Rect } from '../../core/selection';
 import { GROUP_COLORS } from '../../core/types';
 import type { GroupColor, TabGroup, TabRecord } from '../../core/types';
+import * as dndUi from '../dnd';
 import {
   buildColumns,
   cellValue,
@@ -179,39 +182,58 @@ watch(selectedIds, (ids) => {
 
 // ---------- Drag & drop ----------
 
-type DropTarget =
-  | { kind: 'before' | 'after'; anchorId: string }
-  | { kind: 'group'; groupId: string }
-  | { kind: 'top-end' };
+const viewedData = computed<DndSessionData>(() => ({
+  sessionId: store.currentViewedId() ?? '',
+  tabs: store.viewedTabs.value,
+  groups: store.viewedGroups.value,
+}));
 
-const dragIds = ref<string[]>([]);
-const dropTarget = ref<DropTarget | null>(null);
+const dropTarget = ref<DndZone | null>(null);
 let dragBlocked = false;
 
-function tabPinned(id: string): boolean {
-  return store.viewedTabs.value.find((tab) => tab.id === id)?.pinned ?? false;
-}
-
 const dropTargetValid = computed(() => {
-  const target = dropTarget.value;
-  const ids = dragIds.value;
-  if (!target || ids.length === 0) return false;
-  const pinned = ids.map(tabPinned);
-  if (target.kind === 'group' || target.kind === 'top-end') {
-    return pinned.some((value) => !value);
-  }
-  const anchorPinned = tabPinned(target.anchorId);
-  return anchorPinned ? pinned.some((value) => value) : pinned.some((value) => !value);
+  const zone = dropTarget.value;
+  if (!zone || !dndUi.dragItems() || !dndUi.dnd.source) return false;
+  return isValidDndDrop(dndUi.dragItems()!, zone, dndUi.dnd.source, viewedData.value);
 });
 
+type LocalZone =
+  | { kind: 'before' | 'after'; anchorId: string }
+  | { kind: 'group'; groupId: string }
+  | { kind: 'session' };
+
+function localZone(zone: LocalZone): DndZone {
+  const sessionId = viewedData.value.sessionId;
+  if (zone.kind === 'session') return { kind: 'session', sessionId };
+  if (zone.kind === 'group') return { kind: 'group', sessionId, groupId: zone.groupId };
+  return { kind: zone.kind, sessionId, anchorId: zone.anchorId };
+}
+
 function clearDragState(): void {
-  dragIds.value = [];
   dropTarget.value = null;
 }
+
+watch(
+  () => dndUi.dnd.active,
+  (active) => {
+    if (!active) {
+      dragBlocked = false;
+      clearDragState();
+    }
+  },
+);
 
 function onRowMouseDown(event: MouseEvent): void {
   const target = event.target as HTMLElement | null;
   dragBlocked = Boolean(target?.closest('button, input, a, select, textarea'));
+}
+
+function applyDragTransfer(event: DragEvent, label: string): void {
+  closeTransient();
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'copyMove';
+    event.dataTransfer.setData('text/plain', label);
+  }
 }
 
 function onRowDragStart(event: DragEvent, tab: TabRecord): void {
@@ -226,35 +248,43 @@ function onRowDragStart(event: DragEvent, tab: TabRecord): void {
   const ids = state.selected.has(tab.id)
     ? store.selectedInOrder().map((item) => item.id)
     : [tab.id];
-  dragIds.value = ids.length > 0 ? ids : [tab.id];
-  dropTarget.value = null;
-  closeTransient();
-  if (event.dataTransfer) {
-    event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData('text/plain', tab.id);
-  }
+  dndUi.startDrag(viewedData.value, ids.length > 0 ? ids : [tab.id]);
+  clearDragState();
+  applyDragTransfer(event, tab.id);
 }
 
-function onRowDragEnd(): void {
+function onGroupMouseDown(event: MouseEvent): void {
+  const target = event.target as HTMLElement | null;
+  dragBlocked = Boolean(target?.closest('button, input, a, select, textarea'));
+}
+
+function onGroupDragStart(event: DragEvent, group: TabGroup): void {
+  if (dragBlocked) {
+    dragBlocked = false;
+    event.preventDefault();
+    return;
+  }
+  dndUi.startDrag(viewedData.value, [], [group.id]);
+  clearDragState();
+  applyDragTransfer(event, group.id);
+}
+
+function onDragEnd(): void {
   dragBlocked = false;
   clearDragState();
+  dndUi.endDrag();
 }
 
 function onRowDragOver(event: DragEvent, tab: TabRecord): void {
-  if (dragIds.value.length === 0) return;
+  if (!dndUi.dnd.active) return;
   event.preventDefault();
   event.stopPropagation();
-  if (dragIds.value.includes(tab.id)) {
-    dropTarget.value = null;
-    if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
-    return;
-  }
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
   const before = event.clientY < rect.top + rect.height / 2;
-  dropTarget.value = { kind: before ? 'before' : 'after', anchorId: tab.id };
-  if (event.dataTransfer) {
-    event.dataTransfer.dropEffect = dropTargetValid.value ? 'move' : 'none';
-  }
+  const copy = dndUi.copyModifier(event);
+  const zone = localZone({ kind: before ? 'before' : 'after', anchorId: tab.id });
+  dropTarget.value = zone;
+  dndUi.setDropEffect(event, dndUi.checkDrop(zone, viewedData.value, copy));
 }
 
 function onRowDragLeave(event: DragEvent, tab: TabRecord): void {
@@ -265,29 +295,28 @@ function onRowDragLeave(event: DragEvent, tab: TabRecord): void {
   const related = event.relatedTarget as Node | null;
   const current = event.currentTarget as HTMLElement;
   if (related && current.contains(related)) return;
-  dropTarget.value = null;
+  clearDragState();
 }
 
 function onRowDrop(event: DragEvent, tab: TabRecord): void {
+  if (!dndUi.dnd.active) return;
   event.preventDefault();
   event.stopPropagation();
-  const target = dropTarget.value;
-  const valid = dropTargetValid.value;
-  const ids = [...dragIds.value];
+  const copy = dndUi.copyModifier(event);
+  const zone = localZone({ kind: dropTarget.value?.kind === 'before' ? 'before' : 'after', anchorId: tab.id });
+  dndUi.commitDrop(zone, viewedData.value, copy);
   clearDragState();
-  if (!valid || !target || (target.kind !== 'before' && target.kind !== 'after')) return;
-  if (target.anchorId !== tab.id || ids.length === 0) return;
-  void store.moveTabs({ kind: target.kind, ids, anchorId: tab.id });
+  dndUi.endDrag();
 }
 
 function onGroupDragOver(event: DragEvent, group: TabGroup): void {
-  if (dragIds.value.length === 0) return;
+  if (!dndUi.dnd.active) return;
   event.preventDefault();
   event.stopPropagation();
-  dropTarget.value = { kind: 'group', groupId: group.id };
-  if (event.dataTransfer) {
-    event.dataTransfer.dropEffect = dropTargetValid.value ? 'move' : 'none';
-  }
+  const copy = dndUi.copyModifier(event);
+  const zone = localZone({ kind: 'group', groupId: group.id });
+  dropTarget.value = zone;
+  dndUi.setDropEffect(event, dndUi.checkDrop(zone, viewedData.value, copy));
 }
 
 function onGroupDragLeave(event: DragEvent, group: TabGroup): void {
@@ -296,50 +325,47 @@ function onGroupDragLeave(event: DragEvent, group: TabGroup): void {
   const related = event.relatedTarget as Node | null;
   const current = event.currentTarget as HTMLElement;
   if (related && current.contains(related)) return;
-  dropTarget.value = null;
+  clearDragState();
 }
 
 function onGroupDrop(event: DragEvent, group: TabGroup): void {
+  if (!dndUi.dnd.active) return;
   event.preventDefault();
   event.stopPropagation();
-  const target = dropTarget.value;
-  const valid = dropTargetValid.value;
-  const ids = [...dragIds.value];
+  const copy = dndUi.copyModifier(event);
+  dndUi.commitDrop(localZone({ kind: 'group', groupId: group.id }), viewedData.value, copy);
   clearDragState();
-  if (!valid || !target || target.kind !== 'group' || target.groupId !== group.id) return;
-  if (ids.length === 0) return;
-  void store.moveTabs({ kind: 'group', ids, groupId: group.id, position: 'end' });
+  dndUi.endDrag();
 }
 
 function onListDragOver(event: DragEvent): void {
-  if (dragIds.value.length === 0) return;
+  if (!dndUi.dnd.active) return;
   const target = event.target as HTMLElement | null;
   if (target && target.closest('[data-tab-id], .group-block, .group-head')) return;
   event.preventDefault();
-  dropTarget.value = { kind: 'top-end' };
-  if (event.dataTransfer) {
-    event.dataTransfer.dropEffect = dropTargetValid.value ? 'move' : 'none';
-  }
+  const copy = dndUi.copyModifier(event);
+  const zone = localZone({ kind: 'session' });
+  dropTarget.value = zone;
+  dndUi.setDropEffect(event, dndUi.checkDrop(zone, viewedData.value, copy));
 }
 
 function onListDragLeave(event: DragEvent): void {
-  if (dropTarget.value?.kind !== 'top-end') return;
+  if (dropTarget.value?.kind !== 'session') return;
   const related = event.relatedTarget as Node | null;
   const current = event.currentTarget as HTMLElement;
   if (related && current.contains(related)) return;
-  dropTarget.value = null;
+  clearDragState();
 }
 
 function onListDrop(event: DragEvent): void {
-  if (dragIds.value.length === 0) return;
+  if (!dndUi.dnd.active) return;
   const target = event.target as HTMLElement | null;
   if (target && target.closest('[data-tab-id], .group-block, .group-head')) return;
   event.preventDefault();
-  const valid = dropTargetValid.value;
-  const ids = [...dragIds.value];
+  const copy = dndUi.copyModifier(event);
+  dndUi.commitDrop(localZone({ kind: 'session' }), viewedData.value, copy);
   clearDragState();
-  if (!valid || ids.length === 0) return;
-  void store.moveTabs({ kind: 'top', ids, position: 'end' });
+  dndUi.endDrag();
 }
 
 function rowDropClass(id: string): Record<string, boolean> {
@@ -364,7 +390,7 @@ function isGroupDropInvalid(groupId: string): boolean {
 }
 
 function isDragging(id: string): boolean {
-  return dragIds.value.includes(id);
+  return dndUi.dnd.tabIds.includes(id) || dndUi.dnd.groupIds.includes(id);
 }
 
 // ---------- Инлайн-переименование ----------
@@ -784,8 +810,8 @@ function onPaneKeydown(event: KeyboardEvent): void {
         class="rows"
         :class="{
           'rows-expanded': isExpanded,
-          'drop-end': dropTarget?.kind === 'top-end' && dropTargetValid,
-          'drop-end-invalid': dropTarget?.kind === 'top-end' && !dropTargetValid,
+          'drop-end': dropTarget?.kind === 'session' && dropTargetValid,
+          'drop-end-invalid': dropTarget?.kind === 'session' && !dropTargetValid,
         }"
       >
         <div v-if="isExpanded" class="row row-header" :style="gridStyle">
@@ -835,7 +861,14 @@ function onPaneKeydown(event: KeyboardEvent): void {
           >
             <div
               class="group-head"
-              :class="{ 'is-collapsed': item.group.collapsed && !model.hasQuery }"
+              :class="{
+                'is-collapsed': item.group.collapsed && !model.hasQuery,
+                'is-dragging': isDragging(item.group.id),
+              }"
+              :draggable="state.editingGroupId !== item.group.id"
+              @mousedown="onGroupMouseDown"
+              @dragstart="onGroupDragStart($event, item.group)"
+              @dragend="onDragEnd"
               @click="onGroupHeadClick($event, item.group)"
             >
               <button
@@ -953,7 +986,7 @@ function onPaneKeydown(event: KeyboardEvent): void {
               @contextmenu.prevent="onRowContextMenu($event, item.tab)"
               @mousedown="onRowMouseDown"
               @dragstart="onRowDragStart($event, item.tab)"
-              @dragend="onRowDragEnd"
+              @dragend="onDragEnd"
               @dragover="onRowDragOver($event, item.tab)"
               @dragleave="onRowDragLeave($event, item.tab)"
               @drop="onRowDrop($event, item.tab)"
@@ -1025,7 +1058,7 @@ function onPaneKeydown(event: KeyboardEvent): void {
               @contextmenu.prevent="onRowContextMenu($event, item.tab)"
               @mousedown="onRowMouseDown"
               @dragstart="onRowDragStart($event, item.tab)"
-              @dragend="onRowDragEnd"
+              @dragend="onDragEnd"
               @dragover="onRowDragOver($event, item.tab)"
               @dragleave="onRowDragLeave($event, item.tab)"
               @drop="onRowDrop($event, item.tab)"
@@ -1722,6 +1755,10 @@ function onPaneKeydown(event: KeyboardEvent): void {
 
 .group-head:hover {
   background: var(--wt-hover);
+}
+
+.group-head.is-dragging {
+  opacity: 0.45;
 }
 
 .group-toggle {
